@@ -1,7 +1,6 @@
 from django.contrib import admin
 
 from .models import (
-    CertificationLevel,
     OrderLine,
     Part,
     PurchaseOrder,

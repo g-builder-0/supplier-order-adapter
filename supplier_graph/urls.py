@@ -1,6 +1,6 @@
 from django.urls import path
 
-from .demo_views import DemoPageView, WebhookLogView, WebhookReceiverView
+from .demo_views import WebhookLogView, WebhookReceiverView
 from .views import (
     PartSuppliersView,
     ReceivingEventCreateView,

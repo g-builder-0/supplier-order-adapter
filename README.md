@@ -20,7 +20,7 @@ git clone https://github.com/g-builder-0/supplier-order-adapter.git
 cd supplier-order-adapter
 python -m venv .venv
 .venv\Scripts\activate        # Windows; use `source .venv/bin/activate` on macOS/Linux
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # runtime only: requirements.txt
 ```
 
 ### Environment variables
@@ -56,6 +56,14 @@ python manage.py runserver
 
 Then open **http://127.0.0.1:8000/demo/** in a browser — this is the easiest way to see the whole system end to end in one place: submit a receiving event, watch the order line's status update, and watch the webhook delivery log (polled every 2 seconds) confirm the signed webhook arrived and verified.
 
+## Tests and lint
+
+```bash
+python manage.py test
+ruff check .
+python manage.py makemigrations --check --dry-run
+```
+
 ## Key API endpoints
 
 | Method & path | What it does |
@@ -75,3 +83,10 @@ Each phase was built, then traced end-to-end with [Hunter](https://github.com/io
 - `db.sqlite3` and `.env` are gitignored — nothing sensitive is in this repo.
 - No authentication is enforced (`AllowAny` throughout) — this is a working prototype, not a hardened production surface.
 - The webhook subscriber used in the demo is this same app's own `/api/demo/webhook-receiver/` endpoint, standing in for a real external subscriber — the signing/dispatch/verification logic itself is the same code that would run against any real subscriber URL.
+
+## Known limitations
+
+- Demo data (suppliers, parts, prices, purchase orders) is invented by `seed_demo_data`; no real supplier or service is involved.
+- The receiving status rule (damaged or mismatched means `flagged`; otherwise received against ordered gives `partial` or `received`) was chosen during the first build and is not yet confirmed as the intended business rule.
+- `seed_demo_data` prints a `→` character and fails if the console encoding cannot show it (for example output piped on Windows). It works in a normal PowerShell window.
+- Webhook delivery has no retries, subscriber registration or audit trail beyond the demo log.

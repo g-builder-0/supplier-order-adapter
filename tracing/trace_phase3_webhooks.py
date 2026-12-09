@@ -40,7 +40,6 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import hunter
-from django.conf import settings
 from django.test import override_settings
 from rest_framework.test import APIClient
 
