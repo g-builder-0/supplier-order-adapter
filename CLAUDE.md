@@ -11,6 +11,7 @@ Run from the project root in PowerShell, with the project's `.venv` active (`.ve
 - Run: `python manage.py runserver`, then open http://127.0.0.1:8000/demo/
 - Tests: `python manage.py test`
 - Lint: `ruff check .` (config in `ruff.toml`)
+- CI: GitHub Actions (`.github/workflows/ci.yml`) runs the three definition-of-done commands on every push to `main` and every pull request; read it with `gh run list`.
 - Generate files: none. If a generated file is added, list its regenerate command here.
 - Definition of done for any step: `python manage.py test`, `ruff check .` and `python manage.py makemigrations --check --dry-run` all pass.
 
