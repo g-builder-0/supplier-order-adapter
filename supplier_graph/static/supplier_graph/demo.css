@@ -1,0 +1,52 @@
+/* Demo page styles. Every text colour is tested for WCAG AA contrast
+   (supplier_graph/tests_frontend.py), so keep colours as plain hex values
+   and put a text colour and its background in the same rule. */
+
+body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; background: #ffffff; line-height: 1.45; }
+h1 { font-size: 1.4rem; margin: 0 0 0.25rem; }
+.lede { color: #444444; margin-top: 0; }
+
+.card { border: 1px solid #cfcfcf; border-radius: 8px; padding: 1rem 1.25rem; margin-top: 1.25rem; background: #ffffff; }
+.card h2 { font-size: 1.05rem; margin: 0 0 0.75rem; }
+.hint { font-weight: normal; color: #666666; }
+
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; border-bottom: 1px solid #e0e0e0; padding: 0.5rem 0.6rem; font-size: 0.9rem; }
+th { color: #444444; font-weight: 600; }
+tbody tr:hover { background: #f3f7fb; }
+
+.badge { display: inline-block; padding: 0.1rem 0.6rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; white-space: nowrap; }
+.status-pending { color: #444444; background: #ececec; }
+.status-partial { color: #6b4700; background: #fff1cc; }
+.status-received { color: #14602a; background: #dff3e2; }
+.status-flagged { color: #8f0000; background: #fde3e3; }
+.badge-ok { color: #14602a; background: #dff3e2; }
+.badge-bad { color: #8f0000; background: #fde3e3; }
+
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.75rem 1rem; align-items: end; }
+label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; font-weight: 600; color: #333333; }
+select, input { font: inherit; font-weight: normal; padding: 0.45rem 0.5rem; border: 1px solid #767676; border-radius: 6px; background: #ffffff; color: #1a1a1a; }
+button.primary { font: inherit; font-weight: 600; padding: 0.55rem 1rem; border: 0; border-radius: 6px; background: #0b5cad; color: #ffffff; cursor: pointer; }
+button.primary:hover { background: #084a8c; color: #ffffff; }
+button.primary:disabled { background: #595959; color: #ffffff; cursor: progress; }
+:focus-visible { outline: 3px solid #0b5cad; outline-offset: 2px; }
+
+.message { margin-top: 1rem; padding: 0.7rem 0.9rem; border-radius: 6px; border: 1px solid transparent; }
+.message:empty { display: none; }
+.msg-info { color: #1a1a1a; background: #f6f6f6; border-color: #cfcfcf; }
+.msg-ok { color: #14602a; background: #dff3e2; border-color: #8cc99a; }
+.msg-error { color: #8f0000; background: #fde3e3; border-color: #e59a9a; }
+.message summary { cursor: pointer; margin-top: 0.4rem; font-size: 0.85rem; }
+pre.raw { font-family: ui-monospace, monospace; font-size: 0.8rem; background: #f6f6f6; color: #1a1a1a; padding: 0.6rem; border-radius: 4px; overflow-x: auto; margin: 0.4rem 0 0; white-space: pre-wrap; }
+
+.log { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow-y: auto; }
+.log-entry { border-bottom: 1px solid #e0e0e0; padding: 0.6rem 0.4rem; }
+.log-entry.is-new { background: #fff7d6; color: #1a1a1a; }
+.log-head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.log-type { font-weight: 600; }
+.log-time { color: #555555; font-size: 0.8rem; }
+.new-tag { font-size: 0.75rem; font-weight: 700; color: #6b4700; background: #fff7d6; }
+.empty { color: #555555; font-style: italic; margin: 0; }
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

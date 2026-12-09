@@ -60,6 +60,7 @@ Then open **http://127.0.0.1:8000/demo/** in a browser — this is the easiest w
 
 ```bash
 python manage.py test
+node --test frontend_tests/   # needs Node.js 20+; no packages
 ruff check .
 python manage.py makemigrations --check --dry-run
 ```
@@ -87,7 +88,7 @@ Each phase was built, then traced end-to-end with [Hunter](https://github.com/io
 ## Known limitations
 
 - Demo data (suppliers, parts, prices, purchase orders) is invented by `seed_demo_data`; no real supplier or service is involved.
-- The demo page's script is not run by any automated test (no browser test tooling); the page's colours and embedded status labels are checked from its rendered HTML, and the script was checked by hand in a browser.
+- The demo page's DOM wiring (`demo.js`) is not run by any automated browser test; its pure helpers are unit-tested with Node, the page's colours and markup are checked from the rendered HTML and static files, and the wiring was checked by hand in a browser.
 - The receiving status rule (damaged or mismatched means `flagged`; otherwise received against ordered gives `partial` or `received`) was chosen during the first build and is not yet confirmed as the intended business rule.
 - `seed_demo_data` prints a `→` character and fails if the console encoding cannot show it (for example output piped on Windows). It works in a normal PowerShell window.
 - Webhook delivery has no retries, subscriber registration or audit trail beyond the demo log.

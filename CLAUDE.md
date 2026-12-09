@@ -9,11 +9,11 @@ Run from the project root in PowerShell, with the project's `.venv` active (`.ve
 - Install: `pip install -r requirements-dev.txt` (runtime only: `requirements.txt`)
 - Migrate and seed: `python manage.py migrate`, then `python manage.py seed_demo_data` (idempotent)
 - Run: `python manage.py runserver`, then open http://127.0.0.1:8000/demo/
-- Tests: `python manage.py test`
+- Tests: `python manage.py test` and `node --test frontend_tests/` (needs Node.js 20 or newer; no packages)
 - Lint: `ruff check .` (config in `ruff.toml`)
 - CI: GitHub Actions (`.github/workflows/ci.yml`) runs the three definition-of-done commands on every push to `main` and every pull request; read it with `gh run list`.
 - Generate files: none. If a generated file is added, list its regenerate command here.
-- Definition of done for any step: `python manage.py test`, `ruff check .` and `python manage.py makemigrations --check --dry-run` all pass.
+- Definition of done for any step: `python manage.py test`, `node --test frontend_tests/`, `ruff check .` and `python manage.py makemigrations --check --dry-run` all pass.
 
 ## 1. Questions: ask little, decide the rest
 Classify every open decision on two scales before asking anything.
@@ -128,7 +128,7 @@ Commands are at the top of this file.
 
 ### Conventions
 - Code lives in `supplier_graph/` (models, serializers, views, `webhooks.py`, `demo_views.py`, management commands); settings in `supplier_order_adapter/`.
-- Tests live in `supplier_graph/tests.py` (baseline) and `supplier_graph/tests_frontend.py` (demo page), run with `python manage.py test`.
+- Tests live in `supplier_graph/tests.py` (baseline) and `supplier_graph/tests_frontend.py` (demo page), run with `python manage.py test`. The demo page's CSS and script are static files in `supplier_graph/static/supplier_graph/`; the script's pure helpers are unit-tested in `frontend_tests/demo.test.js`, and the page never writes webhook content as HTML (no `innerHTML`).
 - Migrations are generated with `makemigrations`, committed with the model change, and never edited by hand.
 - `tracing/` holds the Hunter trace scripts from the earlier non-agentic build; keep them as a record.
 

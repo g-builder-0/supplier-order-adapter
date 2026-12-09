@@ -1,21 +1,26 @@
 """
-Front-end tests for the demo page (spec: docs/slices/frontend_a11y_spec.md).
+Front-end tests for the demo page (specs: docs/slices/frontend_a11y_spec.md
+and docs/slices/frontend_polish_spec.md).
 
-The page's script is not executed here (no browser tooling in the
-project); these tests guard what can be checked from the rendered HTML.
+The page's script is not executed here. Its pure logic is tested by
+Node's test runner (frontend_tests/demo.test.js); these tests guard what
+can be checked from the rendered HTML and the static CSS and JS files.
 """
 
 import json
 import re
+from pathlib import Path
 
+from django.contrib.staticfiles import finders
 from django.test import TestCase
 
 from .models import OrderLine, Part, PurchaseOrder, Supplier, SupplierPart
 
 # WCAG 2.x AA, normal text.
 AA_MIN_RATIO = 4.5
-# The darker of the page's two light backgrounds (white and the log/result panel).
-DARKEST_LIGHT_BACKGROUND = "#f6f6f6"
+# Background assumed for a colour whose own CSS rule sets none (the darker
+# of the page's light backgrounds, so passing here also means passing on white).
+DEFAULT_BACKGROUND = "#f6f6f6"
 
 
 def relative_luminance(hex_colour):
@@ -30,6 +35,12 @@ def relative_luminance(hex_colour):
 def contrast_ratio(a, b):
     lighter, darker = sorted((relative_luminance(a), relative_luminance(b)), reverse=True)
     return (lighter + 0.05) / (darker + 0.05)
+
+
+def read_static(name):
+    path = finders.find(name)
+    assert path, f"static file {name} not found"
+    return Path(path).read_text(encoding="utf-8")
 
 
 class DemoPageTests(TestCase):
@@ -51,44 +62,57 @@ class DemoPageTests(TestCase):
 
     def setUp(self):
         self.html = self.client.get("/demo/").content.decode()
-        match = re.search(r"<style>(.*?)</style>", self.html, re.S)
-        self.css = match.group(1)
+        self.css = read_static("supplier_graph/demo.css")
+        self.js = read_static("supplier_graph/demo.js")
 
-    def test_1_every_text_colour_meets_aa(self):
-        declarations = re.findall(r"([^{}]+)\{([^{}]*)\}", self.css)
+    def test_1_every_colour_pair_meets_aa(self):
         checked = 0
-        for selector, body in declarations:
-            for colour in re.findall(r"(?<![-\w])color:\s*(#[0-9a-fA-F]{3,6})", body):
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", self.css):
+            colours = re.findall(r"(?<![-\w])color:\s*(#[0-9a-fA-F]{3,6})", body)
+            background = re.search(r"background(?:-color)?:\s*(#[0-9a-fA-F]{3,6})", body)
+            for colour in colours:
                 checked += 1
-                ratio = contrast_ratio(colour, DARKEST_LIGHT_BACKGROUND)
+                bg = background.group(1) if background else DEFAULT_BACKGROUND
+                ratio = contrast_ratio(colour, bg)
                 self.assertGreaterEqual(
-                    ratio, AA_MIN_RATIO, f"{selector.strip()} {colour} is {ratio:.2f}:1"
+                    ratio, AA_MIN_RATIO, f"{selector.strip()}: {colour} on {bg} is {ratio:.2f}:1"
                 )
-        self.assertGreaterEqual(checked, 8)  # guard: the parser really found the colours
+        self.assertGreaterEqual(checked, 15)  # guard: the parser really found the colours
 
-    def test_2_hint_colour_is_in_the_style_block(self):
-        self.assertIn(".hint", self.css)
+    def test_2_static_files_linked_and_no_inline_colour(self):
+        self.assertRegex(self.html, r'<link rel="stylesheet" href="/static/supplier_graph/demo\.css">')
+        self.assertRegex(self.html, r'<script src="/static/supplier_graph/demo\.js"')
+        self.assertNotIn("<style", self.html)
         self.assertNotRegex(self.html, r'style="[^"]*color')
 
-    def test_3_status_labels_embedded_and_match_model(self):
+    def test_3_status_labels_and_css_rules(self):
         match = re.search(
             r'<script id="status-labels" type="application/json">(.*?)</script>', self.html, re.S
         )
         self.assertIsNotNone(match, "status labels JSON not embedded")
         self.assertEqual(json.loads(match.group(1)), dict(OrderLine.Status.choices))
-
-    def test_4_every_status_has_a_css_rule(self):
         for value in OrderLine.Status.values:
             self.assertRegex(self.css, rf"\.status-{value}\s*\{{")
+        for cls in ("badge-ok", "badge-bad"):
+            self.assertRegex(self.css, rf"\.{cls}\s*\{{")
+        self.assertIn("STATUS_LABELS[", self.js)
+        self.assertIn('getElementById("status-labels")', self.js)
 
-    def test_5_script_uses_embedded_labels(self):
-        self.assertIn('getElementById("status-labels")', self.html)
-        self.assertIn("STATUS_LABELS[line.status]", self.html)
+    def test_4_script_never_uses_inner_html(self):
+        self.assertNotIn("innerHTML", self.js)
 
-    def test_6_rendered_rows_show_display_labels(self):
+    def test_5_message_regions_exist(self):
+        self.assertRegex(self.html, r'id="message"[^>]*role="status"')
+        # errors are announced assertively, other messages politely
+        self.assertRegex(self.js, r'setAttribute\("role",\s*kind === "error" \? "alert" : "status"\)')
+        self.assertRegex(self.html, r'id="announcer"[^>]*aria-live="polite"')
+
+    def test_6_viewport_and_status_badges(self):
+        self.assertIn('<meta name="viewport"', self.html)
         for status, line in self.lines.items():
             row = re.search(
-                rf'data-order-line-id="{line.id}".*?class="line-status status-{status}">(.*?)</td>',
+                rf'data-order-line-id="{line.id}".*?'
+                rf'<span class="badge line-status status-{status}">(.*?)</span>',
                 self.html,
                 re.S,
             )
