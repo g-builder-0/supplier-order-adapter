@@ -1,5 +1,5 @@
 // Tests for the pure helpers in demo.js (spec: docs/slices/frontend_polish_spec.md).
-// Run with: node --test frontend_tests/
+// Run with: node --test "frontend_tests/*.test.js"
 const test = require("node:test");
 const assert = require("node:assert");
 const { describeResult, summariseDeliveries, announcement } = require("../supplier_graph/static/supplier_graph/demo.js");

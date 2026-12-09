@@ -37,4 +37,4 @@ Announcement: one new delivery `order_line.partial` with a valid signature: "New
 11. `announcement` words one, several, and invalid-signature deliveries.
 
 ## Definition of done
-`python manage.py test`, `node --test frontend_tests/`, `ruff check .` and `makemigrations --check` pass; each break-it check fails a test; in a browser a success, a server error message and a new delivery were seen and a before and after screenshot is in `docs/screenshots/`. Known limit: the DOM wiring in `demo.js` is checked by hand, not by automated test.
+`python manage.py test`, `node --test "frontend_tests/*.test.js"`, `ruff check .` and `makemigrations --check` pass; each break-it check fails a test; in a browser a success, a server error message and a new delivery were seen and a before and after screenshot is in `docs/screenshots/`. Known limit: the DOM wiring in `demo.js` is checked by hand, not by automated test.

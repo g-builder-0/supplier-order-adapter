@@ -60,7 +60,7 @@ Then open **http://127.0.0.1:8000/demo/** in a browser — this is the easiest w
 
 ```bash
 python manage.py test
-node --test frontend_tests/   # needs Node.js 20+; no packages
+node --test "frontend_tests/*.test.js"   # needs Node.js 20+; no packages
 ruff check .
 python manage.py makemigrations --check --dry-run
 ```

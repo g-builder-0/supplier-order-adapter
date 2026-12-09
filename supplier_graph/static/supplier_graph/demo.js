@@ -1,5 +1,5 @@
 // Demo page script. The three pure helpers are unit-tested with
-// `node --test frontend_tests/`; the DOM wiring below them only runs in a
+// `node --test "frontend_tests/*.test.js"`; the DOM wiring below them only runs in a
 // browser and is checked by hand. Webhook content is only ever written with
 // textContent, never by parsing it as HTML, so a crafted payload cannot inject markup.
 

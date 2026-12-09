@@ -9,11 +9,11 @@ Run from the project root in PowerShell, with the project's `.venv` active (`.ve
 - Install: `pip install -r requirements-dev.txt` (runtime only: `requirements.txt`)
 - Migrate and seed: `python manage.py migrate`, then `python manage.py seed_demo_data` (idempotent)
 - Run: `python manage.py runserver`, then open http://127.0.0.1:8000/demo/
-- Tests: `python manage.py test` and `node --test frontend_tests/` (needs Node.js 20 or newer; no packages)
+- Tests: `python manage.py test` and `node --test "frontend_tests/*.test.js"` (needs Node.js 20 or newer; no packages)
 - Lint: `ruff check .` (config in `ruff.toml`)
 - CI: GitHub Actions (`.github/workflows/ci.yml`) runs the three definition-of-done commands on every push to `main` and every pull request; read it with `gh run list`.
 - Generate files: none. If a generated file is added, list its regenerate command here.
-- Definition of done for any step: `python manage.py test`, `node --test frontend_tests/`, `ruff check .` and `python manage.py makemigrations --check --dry-run` all pass.
+- Definition of done for any step: `python manage.py test`, `node --test "frontend_tests/*.test.js"`, `ruff check .` and `python manage.py makemigrations --check --dry-run` all pass.
 
 ## 1. Questions: ask little, decide the rest
 Classify every open decision on two scales before asking anything.
