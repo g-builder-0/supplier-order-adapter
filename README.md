@@ -87,6 +87,7 @@ Each phase was built, then traced end-to-end with [Hunter](https://github.com/io
 ## Known limitations
 
 - Demo data (suppliers, parts, prices, purchase orders) is invented by `seed_demo_data`; no real supplier or service is involved.
+- The demo page's script is not run by any automated test (no browser test tooling); the page's colours and embedded status labels are checked from its rendered HTML, and the script was checked by hand in a browser.
 - The receiving status rule (damaged or mismatched means `flagged`; otherwise received against ordered gives `partial` or `received`) was chosen during the first build and is not yet confirmed as the intended business rule.
 - `seed_demo_data` prints a `→` character and fails if the console encoding cannot show it (for example output piped on Windows). It works in a normal PowerShell window.
 - Webhook delivery has no retries, subscriber registration or audit trail beyond the demo log.

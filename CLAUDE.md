@@ -128,7 +128,7 @@ Commands are at the top of this file.
 
 ### Conventions
 - Code lives in `supplier_graph/` (models, serializers, views, `webhooks.py`, `demo_views.py`, management commands); settings in `supplier_order_adapter/`.
-- Tests live in `supplier_graph/tests.py` (22 baseline tests; or a `supplier_graph/tests/` package if it grows) and run with `python manage.py test`.
+- Tests live in `supplier_graph/tests.py` (baseline) and `supplier_graph/tests_frontend.py` (demo page), run with `python manage.py test`.
 - Migrations are generated with `makemigrations`, committed with the model change, and never edited by hand.
 - `tracing/` holds the Hunter trace scripts from the earlier non-agentic build; keep them as a record.
 

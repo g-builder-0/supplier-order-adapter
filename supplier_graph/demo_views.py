@@ -84,6 +84,7 @@ class DemoPageView(TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        context["status_labels"] = dict(OrderLine.Status.choices)
         context["order_lines"] = (
             OrderLine.objects.select_related(
                 "purchase_order", "supplier_part__part", "supplier_part__supplier"

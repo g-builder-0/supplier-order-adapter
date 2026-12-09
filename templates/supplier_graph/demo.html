@@ -16,10 +16,11 @@
   #result, #log { font-family: ui-monospace, monospace; font-size: 0.82rem; background: #f6f6f6; border: 1px solid #ddd; border-radius: 4px; padding: 0.75rem; white-space: pre-wrap; max-height: 300px; overflow-y: auto; }
   .valid { color: #1a7a1a; }
   .invalid { color: #b00; }
-  .status-pending { color: #888; }
-  .status-partial { color: #a66a00; }
+  .status-pending { color: #666; }
+  .status-partial { color: #8a5a00; }
   .status-received { color: #1a7a1a; }
   .status-flagged { color: #b00; font-weight: bold; }
+  .hint { font-weight: normal; color: #666; }
 </style>
 </head>
 <body>
@@ -78,11 +79,15 @@
 
 <div id="result">(no submission yet)</div>
 
-<h2>Webhook log <small style="font-weight: normal; color: #888;">(polls every 2s)</small></h2>
+<h2>Webhook log <small class="hint">(polls every 2s)</small></h2>
 <div id="log">(waiting for deliveries…)</div>
 
+{{ status_labels|json_script:"status-labels" }}
 <script>
-const form = document.getElementById("receive-form");
+// Status value -> display label, rendered by the server from OrderLine.Status
+// so this page keeps no copy of its own.
+const STATUS_LABELS = JSON.parse(document.getElementById("status-labels").textContent);
+const form =document.getElementById("receive-form");
 const resultEl = document.getElementById("result");
 const logEl = document.getElementById("log");
 
@@ -112,7 +117,7 @@ form.addEventListener("submit", async (e) => {
         const line = data.order_line;
         row.querySelector(".qty-received").textContent = line.quantity_received;
         const statusCell = row.querySelector(".line-status");
-        statusCell.textContent = line.status;
+        statusCell.textContent = STATUS_LABELS[line.status] ?? line.status;
         statusCell.className = "line-status status-" + line.status;
       }
     }
