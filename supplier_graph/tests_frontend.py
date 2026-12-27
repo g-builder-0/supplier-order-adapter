@@ -118,3 +118,14 @@ class DemoPageTests(TestCase):
             )
             self.assertIsNotNone(row, status)
             self.assertEqual(row.group(1), str(OrderLine.Status(status).label))
+
+
+class SupplierNoteFieldTests(TestCase):
+    """Case 4 of docs/slices/supplier_note_spec.md."""
+
+    def test_4_form_and_script_use_supplier_note(self):
+        html = self.client.get("/demo/").content.decode()
+        self.assertIn('name="supplier_note"', html)
+        self.assertIn("Note to supplier", html)
+        script = Path(finders.find("supplier_graph/demo.js")).read_text(encoding="utf-8")
+        self.assertIn("supplier_note: form.supplier_note.value", script)

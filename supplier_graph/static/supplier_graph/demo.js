@@ -77,7 +77,7 @@ if (typeof document !== "undefined") {
       order_line: Number(form.order_line.value),
       quantity: Number(form.quantity.value),
       condition: form.condition.value,
-      note: form.note.value,
+      supplier_note: form.supplier_note.value,
     };
 
     submitButton.disabled = true;

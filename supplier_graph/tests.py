@@ -262,3 +262,28 @@ class SeedAndDemoPageTests(TestCase):
 
     def test_15_demo_page_loads(self):
         self.assertEqual(self.client.get("/demo/").status_code, 200)
+
+
+class SupplierNoteTests(TransactionTestCase):
+    """Spec: docs/slices/supplier_note_spec.md."""
+
+    def submit(self, **extra):
+        line = make_order_line(10)
+        with mock.patch("supplier_graph.views.dispatch_event") as dispatch:
+            response = self.client.post(
+                "/api/receiving-events/",
+                {"order_line": line.pk, "quantity": 3, "condition": "damaged", **extra},
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 201)
+        return response, dispatch.call_args.args[1]
+
+    def test_1_and_3_note_is_stored_returned_and_sent(self):
+        response, data = self.submit(supplier_note="Crushed corner")
+        self.assertEqual(ReceivingEvent.objects.get().supplier_note, "Crushed corner")
+        self.assertEqual(response.json()["receiving_event"]["supplier_note"], "Crushed corner")
+        self.assertEqual(data["supplier_note"], "Crushed corner")
+
+    def test_2_no_note_sends_empty_string(self):
+        _, data = self.submit()
+        self.assertEqual(data["supplier_note"], "")

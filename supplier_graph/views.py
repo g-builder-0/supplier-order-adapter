@@ -110,6 +110,7 @@ class ReceivingEventCreateView(APIView):
                 "status": order_line.status,
                 "receiving_event_id": event.pk,
                 "condition": event.condition,
+                "supplier_note": event.supplier_note,
             },
         )
 

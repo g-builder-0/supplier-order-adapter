@@ -137,7 +137,7 @@ class ReceivingEvent(models.Model):
     order_line = models.ForeignKey(OrderLine, on_delete=models.PROTECT, related_name="receiving_events")
     quantity = models.PositiveIntegerField()
     condition = models.CharField(max_length=20, choices=Condition.choices, default=Condition.GOOD)
-    note = models.CharField(max_length=500, blank=True)
+    supplier_note = models.CharField(max_length=500, blank=True)
     received_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
