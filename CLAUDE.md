@@ -119,7 +119,7 @@ The agent drafts the spec from the user's request, records every gap it fills as
 Commands are at the top of this file.
 
 ### Domain rules
-- A receiving event is recorded and the order line's received quantity and status (`pending`, `partial`, `received`, `flagged`) are recomputed inside one database transaction.
+- A receiving event is recorded and the order line's received quantity and status (`pending`, `partial`, `received`, `flagged`) are recomputed inside one database transaction. Only good units count as received; a damaged or mismatched delivery flags the line (D-024).
 - The signed `order_line.*` webhook is sent after that transaction commits, never inside it, so a slow or down subscriber cannot hold a lock open.
 - Outgoing webhooks are signed with HMAC-SHA256 using `WEBHOOK_SECRET`. Secrets come from `.env` (gitignored); never commit `.env` or `db.sqlite3`.
 - Supplier and part lookups use `select_related`/`prefetch_related`; avoid N+1 queries.
@@ -133,7 +133,7 @@ Commands are at the top of this file.
 - `tracing/` holds the Hunter trace scripts from the earlier non-agentic build; keep them as a record.
 
 ### Known gaps (inherited from the non-agentic start)
-- The baseline tests describe the inherited behaviour. The receiving status rule (damaged or mismatched means `flagged`; otherwise received vs ordered gives `partial` or `received`) is unconfirmed by Graham (D-006).
+- The baseline tests describe the inherited behaviour. The receiving status rule was confirmed by Graham (D-024).
 - `requirements.txt` pins exact versions and serves as the lock file; `pip` has no separate lock format here.
 - `seed_demo_data` prints a `→` character and fails if the console encoding cannot show it (for example output piped on Windows). It works in a normal PowerShell window.
 - `docs/` has only the decision log and the test-baseline spec and plan so far; create the rest of section 10 as first needed.

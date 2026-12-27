@@ -81,7 +81,7 @@ class ReceivingEventTests(APITestCase):
                 line = make_order_line_unique(10)
                 self.post_event(line, 3, condition)
                 line.refresh_from_db()
-                self.assertEqual((line.quantity_received, line.status), (3, OrderLine.Status.FLAGGED))
+                self.assertEqual((line.quantity_received, line.status), (0, OrderLine.Status.FLAGGED))
 
     def test_4_zero_quantity_rejected(self):
         line = make_order_line(10)
@@ -287,3 +287,44 @@ class SupplierNoteTests(TransactionTestCase):
     def test_2_no_note_sends_empty_string(self):
         _, data = self.submit()
         self.assertEqual(data["supplier_note"], "")
+
+
+@override_settings(WEBHOOK_SUBSCRIBER_URL="")
+class GoodUnitsOnlyTests(APITestCase):
+    """Spec: docs/slices/good_units_spec.md."""
+
+    def receive(self, line, *deliveries):
+        for quantity, condition in deliveries:
+            response = self.client.post(
+                "/api/receiving-events/",
+                {"order_line": line.pk, "quantity": quantity, "condition": condition},
+                format="json",
+            )
+            self.assertEqual(response.status_code, 201)
+        line.refresh_from_db()
+        return line.quantity_received, line.status
+
+    def test_1_damaged_units_do_not_count(self):
+        line = make_order_line(500)
+        self.assertEqual(self.receive(line, (200, "damaged")), (0, OrderLine.Status.FLAGGED))
+
+    def test_2_good_replacement_completes_the_line(self):
+        line = make_order_line(500)
+        result = self.receive(line, (200, "damaged"), (500, "good"))
+        self.assertEqual(result, (500, OrderLine.Status.RECEIVED))
+        self.assertEqual(ReceivingEvent.objects.filter(order_line=line).count(), 2)
+
+    def test_3_short_good_delivery_is_partial(self):
+        line = make_order_line(500)
+        result = self.receive(line, (200, "damaged"), (300, "good"))
+        self.assertEqual(result, (300, OrderLine.Status.PARTIAL))
+
+    def test_4_mismatched_units_do_not_count(self):
+        line = make_order_line(500)
+        result = self.receive(line, (200, "mismatched"), (500, "good"))
+        self.assertEqual(result, (500, OrderLine.Status.RECEIVED))
+
+    def test_5_damage_after_completion_flags_the_line(self):
+        line = make_order_line(10)
+        result = self.receive(line, (10, "good"), (3, "damaged"))
+        self.assertEqual(result, (10, OrderLine.Status.FLAGGED))

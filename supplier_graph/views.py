@@ -66,25 +66,22 @@ class ReceivingEventCreateView(APIView):
         """
         Recompute OrderLine.quantity_received / status from this event.
 
-        Business rule (not specified in the build plan — adjust if this
-        doesn't match intent): a DAMAGED or MISMATCHED event always marks
-        the line FLAGGED, regardless of quantity -- this is a quality/condition
-        problem on the goods received, not a quantity shortfall, which is why
-        it's a separate branch from the quantity_received vs. quantity_ordered
-        comparison below. Otherwise status follows the running total against
-        quantity_ordered.
+        Business rule (D-024): only GOOD units count towards
+        quantity_received. A DAMAGED or MISMATCHED event adds nothing and
+        marks the line FLAGGED; it stays in the delivery history. A GOOD event
+        sets the status from the good total against quantity_ordered.
         """
-        order_line.quantity_received += event.quantity
-
         if event.condition in (
             ReceivingEvent.Condition.DAMAGED,
             ReceivingEvent.Condition.MISMATCHED,
         ):
             order_line.status = OrderLine.Status.FLAGGED
-        elif order_line.quantity_received >= order_line.quantity_ordered:
-            order_line.status = OrderLine.Status.RECEIVED
         else:
-            order_line.status = OrderLine.Status.PARTIAL
+            order_line.quantity_received += event.quantity
+            if order_line.quantity_received >= order_line.quantity_ordered:
+                order_line.status = OrderLine.Status.RECEIVED
+            else:
+                order_line.status = OrderLine.Status.PARTIAL
 
         order_line.save(update_fields=["quantity_received", "status"])
 
