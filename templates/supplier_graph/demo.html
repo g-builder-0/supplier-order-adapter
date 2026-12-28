@@ -8,60 +8,84 @@
 </head>
 <body>
 
-<header>
-  <h1>supplier-order-adapter — Phase 6 demo</h1>
-  <p class="lede">Submit a receiving event against an order line, then watch its status update and the webhook delivery appear in the log below. All suppliers, parts and orders shown are invented demo data.</p>
+<header class="hero">
+  <div class="wrap">
+    <h1>Receiving desk</h1>
+    <p class="lede">Submit a receiving event against an order line, then watch its status update and the webhook delivery appear in the log below. All suppliers, parts and orders shown are invented demo data.</p>
+  </div>
 </header>
 
-<main>
-<section class="card" aria-labelledby="lines-heading">
-  <h2 id="lines-heading">Order lines</h2>
-  <div class="table-wrap">
-    <table id="order-lines">
-      <thead>
-        <tr><th>Purchase order</th><th>Part</th><th>Ordered</th><th>Received</th><th>Status</th></tr>
-      </thead>
-      <tbody>
-        {% for line in order_lines %}
-        <tr data-order-line-id="{{ line.id }}">
-          <td>{{ line.purchase_order.po_number }}</td>
-          <td>{{ line.supplier_part.part.sku }} — {{ line.supplier_part.part.name }} ({{ line.supplier_part.supplier.name }})</td>
-          <td>{{ line.quantity_ordered }}</td>
-          <td class="qty-received">{{ line.quantity_received }}</td>
-          <td><span class="badge line-status status-{{ line.status }}">{{ line.get_status_display }}</span></td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+<main class="wrap">
+<div class="tiles" role="group" aria-label="Show order lines by status">
+  {% for tile in tiles %}
+  <button type="button" class="tile tile-{{ tile.value }}" data-filter="{{ tile.value }}" aria-pressed="{% if tile.value == 'all' %}true{% else %}false{% endif %}">
+    <strong>{{ tile.count }}</strong> <span>{{ tile.label }}</span>
+  </button>
+  {% endfor %}
+</div>
+
+<div class="layout">
+<section class="card lines" aria-labelledby="lines-heading">
+  <div class="card-head">
+    <h2 id="lines-heading">Order lines</h2>
+    <label class="search"><span class="visually-hidden">Search order lines</span>
+      <input type="search" id="line-search" placeholder="Search order, part or supplier" autocomplete="off">
+    </label>
   </div>
+  <table id="order-lines">
+    <thead>
+      <tr><th>Part</th><th>Progress</th><th>Status</th><th><span class="visually-hidden">Action</span></th></tr>
+    </thead>
+    <tbody>
+      {% for line in order_lines %}
+      <tr data-order-line-id="{{ line.id }}" data-status="{{ line.status }}"
+          data-po="{{ line.purchase_order.po_number }}" data-sku="{{ line.supplier_part.part.sku }}"
+          data-ordered="{{ line.quantity_ordered }}" data-received="{{ line.quantity_received }}"
+          data-search="{{ line.purchase_order.po_number }} {{ line.supplier_part.part.sku }} {{ line.supplier_part.part.name }} {{ line.supplier_part.supplier.name }}">
+        <td data-label="Part">
+          <span class="part-name">{{ line.supplier_part.part.name }}</span>
+          <span class="part-meta">{{ line.purchase_order.po_number }} · {{ line.supplier_part.part.sku }} · {{ line.supplier_part.supplier.name }}</span>
+        </td>
+        <td data-label="Progress">
+          <progress value="{{ line.quantity_received }}" max="{{ line.quantity_ordered }}" aria-label="Units received"></progress>
+          <span class="part-meta"><span class="qty-received">{{ line.quantity_received }}</span> of {{ line.quantity_ordered }}</span>
+        </td>
+        <td data-label="Status"><span class="badge line-status status-{{ line.status }}">{{ line.get_status_display }}</span></td>
+        <td><button type="button" class="receive" aria-label="Receive {{ line.purchase_order.po_number }} {{ line.supplier_part.part.sku }}">Receive</button></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p id="no-matches" class="empty" role="status" hidden>No order lines match. Clear the search or choose "All lines".</p>
+  {% if not order_lines %}<p class="empty">No order lines yet. Run "python manage.py seed_demo_data".</p>{% endif %}
 </section>
 
-<section class="card" aria-labelledby="submit-heading">
+<section class="card receive-panel" aria-labelledby="submit-heading">
   <h2 id="submit-heading">Submit a receiving event</h2>
-  <form id="receive-form" class="form-grid">
-    <label>
+  <form id="receive-form">
+    <label class="field">
       Order line
       <select name="order_line" id="order-line-select" required>
         {% for line in order_lines %}
-        <option value="{{ line.id }}">
-          {{ line.purchase_order.po_number }} / {{ line.supplier_part.part.sku }} ({{ line.quantity_received }}/{{ line.quantity_ordered }})
-        </option>
+        <option value="{{ line.id }}">{{ line.purchase_order.po_number }} / {{ line.supplier_part.part.sku }} ({{ line.quantity_received }}/{{ line.quantity_ordered }})</option>
         {% endfor %}
       </select>
     </label>
-    <label>
+    <p id="line-summary" class="summary"></p>
+    <label class="field">
       Quantity
       <input type="number" name="quantity" min="1" value="1" required>
     </label>
-    <label>
-      Condition
-      <select name="condition">
-        <option value="good">Good</option>
-        <option value="damaged">Damaged</option>
-        <option value="mismatched">Mismatched / wrong item</option>
-      </select>
-    </label>
-    <label>
+    <fieldset>
+      <legend>Condition</legend>
+      <div class="choices">
+        <label class="choice"><input type="radio" name="condition" value="good" checked aria-describedby="condition-hint"> Good</label>
+        <label class="choice"><input type="radio" name="condition" value="damaged" aria-describedby="condition-hint"> Damaged</label>
+        <label class="choice"><input type="radio" name="condition" value="mismatched" aria-describedby="condition-hint"> Wrong item</label>
+      </div>
+      <p id="condition-hint" class="hint">Counts towards the order.</p>
+    </fieldset>
+    <label class="field">
       Note to supplier
       <input type="text" name="supplier_note" maxlength="500" placeholder="(optional, included in the webhook)">
     </label>
@@ -70,11 +94,12 @@
   <div id="message" class="message" role="status"></div>
 </section>
 
-<section class="card" aria-labelledby="log-heading">
-  <h2 id="log-heading">Webhook log <small class="hint">(polls every 2s)</small></h2>
+<section class="card activity" aria-labelledby="log-heading">
+  <h2 id="log-heading">Webhook log <small class="hint">(updates every 2 seconds)</small></h2>
   <ol id="log" class="log"><li class="empty">Waiting for deliveries…</li></ol>
   <p id="announcer" class="visually-hidden" aria-live="polite"></p>
 </section>
+</div>
 </main>
 
 {{ status_labels|json_script:"status-labels" }}

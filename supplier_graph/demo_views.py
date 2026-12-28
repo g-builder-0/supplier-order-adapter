@@ -7,6 +7,7 @@ an external subscriber receiving its own webhook.
 """
 
 import hmac
+from collections import Counter
 
 from django.conf import settings
 from django.views.generic import TemplateView
@@ -90,4 +91,8 @@ class DemoPageView(TemplateView):
                 "purchase_order", "supplier_part__part", "supplier_part__supplier"
             ).order_by("purchase_order__po_number", "id")
         )
+        counts = Counter(line.status for line in context["order_lines"])
+        context["tiles"] = [{"value": "all", "label": "All lines", "count": len(context["order_lines"])}] + [
+            {"value": value, "label": label, "count": counts[value]} for value, label in OrderLine.Status.choices
+        ]
         return context

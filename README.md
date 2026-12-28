@@ -9,7 +9,7 @@ A Django REST Framework service that keeps a supplier graph, an order line's rec
 - **Knowledge graph** of suppliers, parts, and certifications — "who else can supply this part, and at what lead time/price/certification level" — answered with plain `select_related` queries (no N+1s; verified via Hunter trace, see below).
 - **Receiving workflow** — recording a receiving event against an order line, inside a transaction, recomputing that line's received quantity and status (`pending` → `partial`/`received`/`flagged`).
 - **Webhook dispatcher** — after a receiving event commits, an HMAC-SHA256-signed `order_line.*` event is POSTed to a subscriber URL, outside the DB transaction so a slow/down subscriber never holds a lock open.
-- **Minimal demo UI** (`/demo/`) — a self-contained page to submit a receiving event and watch the order line's status and the webhook delivery log update live, without needing a separate frontend or a second terminal.
+- **Minimal demo UI** (`/demo/`) — a self-contained page to submit a receiving event and watch the order line's status and the webhook delivery log update live, without needing a separate frontend or a second terminal. Status tiles and search narrow the order lines, and each line has a "Receive" button that fills in the outstanding quantity.
 
 ## Setup
 

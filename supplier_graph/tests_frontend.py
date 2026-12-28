@@ -129,3 +129,44 @@ class SupplierNoteFieldTests(TestCase):
         self.assertIn("Note to supplier", html)
         script = Path(finders.find("supplier_graph/demo.js")).read_text(encoding="utf-8")
         self.assertIn("supplier_note: form.supplier_note.value", script)
+
+
+class RedesignTests(TestCase):
+    """Cases 6-8 of docs/slices/ui_redesign_spec.md."""
+
+    @classmethod
+    def setUpTestData(cls):
+        supplier = Supplier.objects.create(name="Test Supplier")
+        part = Part.objects.create(sku="TST-1", name="Test part")
+        supplier_part = SupplierPart.objects.create(supplier=supplier, part=part, lead_time_days=5)
+        purchase_order = PurchaseOrder.objects.create(supplier=supplier, po_number="PO-TEST-1")
+        for status, received in (("pending", 0), ("pending", 0), ("flagged", 4)):
+            OrderLine.objects.create(
+                purchase_order=purchase_order,
+                supplier_part=supplier_part,
+                quantity_ordered=10,
+                quantity_received=received,
+                status=status,
+            )
+
+    def setUp(self):
+        self.html = self.client.get("/demo/").content.decode()
+
+    def test_6_counts_progress_and_receive_buttons(self):
+        for status, count in (("all", 3), ("pending", 2), ("partial", 0), ("received", 0), ("flagged", 1)):
+            self.assertRegex(self.html, rf'data-filter="{status}"[^>]*>\s*<strong[^>]*>{count}</strong>')
+        self.assertEqual(len(re.findall(r'<progress [^>]*max="10"', self.html)), 3)
+        self.assertRegex(self.html, r'<progress [^>]*value="4"')
+        self.assertEqual(len(re.findall(r'aria-label="Receive PO-TEST-1 TST-1"', self.html)), 3)
+
+    def test_7_form_controls(self):
+        for value in ("good", "damaged", "mismatched"):
+            self.assertRegex(self.html, rf'<input type="radio" name="condition" value="{value}"')
+        self.assertRegex(self.html, r'<input type="search" id="line-search"')
+        self.assertIn('id="line-summary"', self.html)
+
+    def test_8_phone_layout_and_hidden(self):
+        css = read_static("supplier_graph/demo.css")
+        self.assertRegex(css, r"@media \(max-width: \d+px\)")
+        self.assertIn("content: attr(data-label)", css)
+        self.assertRegex(css, r"\[hidden\]\s*\{\s*display:\s*none\s*!important")

@@ -1,4 +1,4 @@
-// Demo page script. The three pure helpers are unit-tested with
+// Demo page script. The pure helpers are unit-tested with
 // `node --test "frontend_tests/*.test.js"`; the DOM wiring below them only runs in a
 // browser and is checked by hand. Webhook content is only ever written with
 // textContent, never by parsing it as HTML, so a crafted payload cannot inject markup.
@@ -35,8 +35,43 @@ function announcement(newDeliveries) {
   return `New webhook delivery: ${d.event_type}, ${d.signature_valid ? "signature OK" : "signature INVALID"}.`;
 }
 
+function outstanding(ordered, received) {
+  return Math.max(ordered - received, 0);
+}
+
+function matchesFilter(line, status, query) {
+  if (status !== "all" && line.status !== status) return false;
+  const text = line.search.toLowerCase();
+  return query.toLowerCase().split(/\s+/).every((word) => text.includes(word));
+}
+
+function countByStatus(statuses) {
+  const counts = { all: statuses.length, pending: 0, partial: 0, received: 0, flagged: 0 };
+  for (const status of statuses) counts[status] += 1;
+  return counts;
+}
+
+function deliveryHeadline(payload) {
+  const data = payload && payload.data;
+  if (!data || !data.purchase_order || !data.sku) return "";
+  return `${data.purchase_order} · ${data.sku}: ${data.quantity_received} of ${data.quantity_ordered} received (delivery: ${data.condition})`;
+}
+
+function conditionHint(condition) {
+  return condition === "good" ? "Counts towards the order." : "Does not count towards the order, and flags the line.";
+}
+
 if (typeof module !== "undefined") {
-  module.exports = { describeResult, summariseDeliveries, announcement };
+  module.exports = {
+    describeResult,
+    summariseDeliveries,
+    announcement,
+    outstanding,
+    matchesFilter,
+    countByStatus,
+    deliveryHeadline,
+    conditionHint,
+  };
 }
 
 if (typeof document !== "undefined") {
@@ -71,6 +106,79 @@ if (typeof document !== "undefined") {
     }
   }
 
+  const rows = [...document.querySelectorAll("#order-lines tbody tr")];
+  const tiles = [...document.querySelectorAll(".tile")];
+  const searchEl = document.getElementById("line-search");
+  const noMatchesEl = document.getElementById("no-matches");
+  const summaryEl = document.getElementById("line-summary");
+  const hintEl = document.getElementById("condition-hint");
+  let activeFilter = "all";
+
+  const selectedRow = () => rows.find((row) => row.dataset.orderLineId === form.order_line.value);
+
+  function applyFilter() {
+    let shown = 0;
+    for (const row of rows) {
+      const line = { status: row.dataset.status, search: row.dataset.search };
+      row.hidden = !matchesFilter(line, activeFilter, searchEl.value.trim());
+      if (!row.hidden) shown += 1;
+    }
+    noMatchesEl.hidden = shown > 0 || rows.length === 0;
+    for (const tile of tiles) tile.setAttribute("aria-pressed", String(tile.dataset.filter === activeFilter));
+  }
+
+  function updateCounts() {
+    const counts = countByStatus(rows.map((row) => row.dataset.status));
+    for (const tile of tiles) tile.querySelector("strong").textContent = counts[tile.dataset.filter];
+  }
+
+  // Shows what is left on the chosen line and fills that quantity in.
+  function selectLine() {
+    const row = selectedRow();
+    for (const other of rows) other.classList.toggle("is-selected", other === row);
+    if (!row) return;
+    const left = outstanding(Number(row.dataset.ordered), Number(row.dataset.received));
+    summaryEl.textContent = left > 0 ? `${left} of ${row.dataset.ordered} still to receive.` : "Nothing outstanding on this line.";
+    form.quantity.value = left > 0 ? left : 1;
+  }
+
+  function updateRow(row, line) {
+    row.dataset.status = line.status;
+    row.dataset.received = line.quantity_received;
+    row.querySelector(".qty-received").textContent = line.quantity_received;
+    row.querySelector("progress").value = line.quantity_received;
+    const badge = row.querySelector(".line-status");
+    badge.textContent = STATUS_LABELS[line.status] ?? line.status;
+    badge.className = "badge line-status status-" + line.status;
+    const option = [...form.order_line.options].find((o) => o.value === row.dataset.orderLineId);
+    option.textContent = `${row.dataset.po} / ${row.dataset.sku} (${line.quantity_received}/${line.quantity_ordered})`;
+  }
+
+  for (const tile of tiles) {
+    tile.addEventListener("click", () => {
+      activeFilter = tile.dataset.filter;
+      applyFilter();
+    });
+  }
+  searchEl.addEventListener("input", applyFilter);
+  form.order_line.addEventListener("change", selectLine);
+  form.addEventListener("change", (e) => {
+    if (e.target.name === "condition") hintEl.textContent = conditionHint(e.target.value);
+  });
+  for (const row of rows) {
+    row.querySelector(".receive").addEventListener("click", () => {
+      form.order_line.value = row.dataset.orderLineId;
+      selectLine();
+      form.quantity.focus({ preventScroll: true });
+      form.quantity.select();
+      form.closest("section").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }
+  // Start on the first line that still needs something.
+  const firstOpen = rows.find((row) => row.dataset.status !== "received");
+  if (firstOpen) form.order_line.value = firstOpen.dataset.orderLineId;
+  selectLine();
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const body = {
@@ -99,13 +207,13 @@ if (typeof document !== "undefined") {
       showMessage(result.kind, result.text, res.status, data === null ? undefined : data);
 
       if (res.ok) {
-        const row = document.querySelector(`tr[data-order-line-id="${body.order_line}"]`);
+        const row = rows.find((r) => r.dataset.orderLineId === String(body.order_line));
         if (row) {
-          const line = data.order_line;
-          row.querySelector(".qty-received").textContent = line.quantity_received;
-          const statusCell = row.querySelector(".line-status");
-          statusCell.textContent = STATUS_LABELS[line.status] ?? line.status;
-          statusCell.className = "badge line-status status-" + line.status;
+          updateRow(row, data.order_line);
+          updateCounts();
+          applyFilter();
+          form.supplier_note.value = "";
+          selectLine();
         }
       }
     } catch (err) {
@@ -117,8 +225,11 @@ if (typeof document !== "undefined") {
     refreshLog();
   });
 
+  let renderedKey = "";
+
   function renderLog(deliveries) {
     if (deliveries.length === 0) {
+      renderedKey = "";
       logEl.replaceChildren(
         element("li", "empty", "No deliveries yet. Set WEBHOOK_SUBSCRIBER_URL in .env to this server's own /api/demo/webhook-receiver/ endpoint."),
       );
@@ -130,6 +241,12 @@ if (typeof document !== "undefined") {
       else newMarkers.set(id, polls - 1);
     }
     for (const e of entries) if (e.isNew) newMarkers.set(e.delivery.id, NEW_MARKER_POLLS);
+    // Rebuild only when something changed, so an opened payload and keyboard focus stay put.
+    const key = entries.map(({ delivery }) => `${delivery.id}:${newMarkers.has(delivery.id)}`).join();
+    if (key === renderedKey) return;
+    renderedKey = key;
+    const openIds = new Set([...logEl.querySelectorAll("details[open]")].map((d) => d.dataset.id));
+    const focusedId = logEl.contains(document.activeElement) ? document.activeElement.parentElement.dataset.id : null;
     logEl.replaceChildren(
       ...entries.map(({ delivery }) => {
         const isNew = newMarkers.has(delivery.id);
@@ -145,13 +262,21 @@ if (typeof document !== "undefined") {
           ),
         );
         head.append(element("span", "log-time", new Date(delivery.received_at).toLocaleString()));
+        li.append(head);
+        const headline = deliveryHeadline(delivery.payload);
+        if (headline) li.append(element("p", "log-headline", headline));
+        const note = delivery.payload?.data?.supplier_note;
+        if (note) li.append(element("p", "log-note", `Note to supplier: ${note}`));
         const details = element("details");
+        details.dataset.id = delivery.id;
+        details.open = openIds.has(String(delivery.id));
         details.append(element("summary", "", "Payload"));
         details.append(element("pre", "raw", JSON.stringify(delivery.payload, null, 2)));
-        li.append(head, details);
+        li.append(details);
         return li;
       }),
     );
+    if (focusedId) logEl.querySelector(`details[data-id="${focusedId}"] summary`)?.focus();
     if (newCount > 0) {
       announcerEl.textContent = announcement(entries.filter((e) => e.isNew).map((e) => e.delivery));
     }
@@ -164,6 +289,7 @@ if (typeof document !== "undefined") {
       renderLog(deliveries);
       seenIds = new Set(deliveries.map((d) => d.id));
     } catch (err) {
+      renderedKey = "";
       logEl.replaceChildren(element("li", "empty", "Could not load the webhook log. It will retry in 2 seconds."));
     }
   }

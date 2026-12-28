@@ -63,3 +63,47 @@ test("11. announcement wording", () => {
   );
   assert.strictEqual(announcement([]), "");
 });
+
+// Interface redesign (spec: docs/slices/ui_redesign_spec.md).
+const ui = require("../supplier_graph/static/supplier_graph/demo.js");
+
+test("ui 1. outstanding is never negative", () => {
+  assert.strictEqual(ui.outstanding(500, 200), 300);
+  assert.strictEqual(ui.outstanding(500, 700), 0);
+});
+
+test("ui 2. a line matches on status and search words", () => {
+  const line = { status: "pending", search: "PO-1 BOLT-1 Hex Bolt Acme" };
+  assert.ok(ui.matchesFilter(line, "all", ""));
+  assert.ok(ui.matchesFilter(line, "pending", "  hex acme "));
+  assert.ok(!ui.matchesFilter(line, "flagged", ""));
+  assert.ok(!ui.matchesFilter(line, "all", "washer"));
+});
+
+test("ui 3. counts by status", () => {
+  assert.deepStrictEqual(ui.countByStatus(["pending", "pending", "flagged"]), {
+    all: 3, pending: 2, partial: 0, received: 0, flagged: 1,
+  });
+});
+
+test("ui 4. delivery headline", () => {
+  const data = { purchase_order: "PO-1", sku: "SKU-1", quantity_received: 200, quantity_ordered: 500, condition: "good" };
+  assert.strictEqual(ui.deliveryHeadline({ data }), "PO-1 · SKU-1: 200 of 500 received (delivery: good)");
+  assert.strictEqual(ui.deliveryHeadline({ data: {} }), "");
+  assert.strictEqual(ui.deliveryHeadline(null), "");
+});
+
+test("ui 5. condition hints say whether units count", () => {
+  assert.strictEqual(ui.conditionHint("good"), "Counts towards the order.");
+  assert.strictEqual(ui.conditionHint("damaged"), "Does not count towards the order, and flags the line.");
+  assert.strictEqual(ui.conditionHint("mismatched"), "Does not count towards the order, and flags the line.");
+});
+
+test("ui 2. every search word must match", () => {
+  assert.ok(!ui.matchesFilter({ status: "pending", search: "Hex Bolt" }, "all", "hex washer"));
+});
+
+test("ui 4. no headline without a purchase order or a part number", () => {
+  assert.strictEqual(ui.deliveryHeadline({ data: { sku: "SKU-1" } }), "");
+  assert.strictEqual(ui.deliveryHeadline({ data: { purchase_order: "PO-1" } }), "");
+});
