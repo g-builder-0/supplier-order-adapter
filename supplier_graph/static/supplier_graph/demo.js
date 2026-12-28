@@ -82,8 +82,12 @@ function conditionHint(condition) {
 function failureText(item) {
   const data = item.payload.data;
   const what = `${data.purchase_order} · ${data.sku} to ${item.supplier_name} (${item.event_type}).`;
+  if (item.state === "sending") return `${what} Being sent now.`;
   if (item.attempts === 0) return `${what} Not sent yet.`;
-  return `${what} ${item.error} Tried ${item.attempts} ${item.attempts === 1 ? "time" : "times"}.`;
+  const tried = `${what} ${item.error} Tried ${item.attempts} ${item.attempts === 1 ? "time" : "times"}.`;
+  if (item.state === "given_up") return `${tried} Gave up: needs a person.`;
+  if (!item.next_attempt_at) return tried;
+  return `${tried} Next try due ${new Date(item.next_attempt_at).toLocaleTimeString()}.`;
 }
 
 if (typeof module !== "undefined") {
@@ -361,7 +365,7 @@ if (typeof document !== "undefined") {
       const res = await fetch(`/api/demo/failed-webhooks/${id}/resend/`, { method: "POST" });
       if (!res.ok) throw new Error(res.status);
       const result = await res.json();
-      failedStatus.textContent = result.delivered ? "Delivered." : `Still not delivered. ${result.error}`;
+      failedStatus.textContent = result.delivered ? "Delivered." : result.busy ? result.error : `Still not delivered. ${result.error}`;
     } catch (err) {
       failedStatus.textContent = "Could not resend. Check that the server is running, then try again.";
     }
@@ -380,7 +384,7 @@ if (typeof document !== "undefined") {
       return; // The log below already says when the server cannot be reached.
     }
     failedEl.hidden = items.length === 0;
-    const key = items.map((item) => `${item.id}:${item.attempts}`).join();
+    const key = items.map((item) => `${item.id}:${item.attempts}:${item.state}`).join();
     if (key === failedKey) return;
     failedKey = key;
     const focusedId = failedList.contains(document.activeElement) ? document.activeElement.dataset.id : null;

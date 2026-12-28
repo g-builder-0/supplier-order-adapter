@@ -10,6 +10,7 @@ HMAC-SHA256 computation.
 import hashlib
 import hmac
 import json
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from io import StringIO
 from unittest import mock
@@ -19,6 +20,7 @@ from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.db import connection
 from django.test import Client, TestCase, TransactionTestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from .models import (
@@ -33,7 +35,13 @@ from .models import (
     WebhookDeliveryLog,
 )
 from .serializers import ReceivingEventCreateSerializer
-from .webhooks import dispatch_event, generate_signature, supplier_secret
+from .webhooks import (
+    claim,
+    dispatch_event,
+    generate_signature,
+    send_outbound,
+    supplier_secret,
+)
 
 SECRET = "test-secret"
 
@@ -526,7 +534,7 @@ class WebhookRetryTests(TransactionTestCase):
         line.refresh_from_db()
         self.assertEqual(line.quantity_received, 4)
 
-    def test_3_pending_record_exists_before_the_send(self):
+    def test_3_record_is_claimed_before_the_send(self):
         seen = {}
 
         def look(*args, **kwargs):
@@ -535,7 +543,7 @@ class WebhookRetryTests(TransactionTestCase):
             return mock.Mock(ok=True, status_code=200)
 
         self.receive(self.make_line(), side_effect=look)
-        self.assertEqual(seen, {"state": ("pending", 0), "in_atomic_block": False})
+        self.assertEqual(seen, {"state": ("sending", 0), "in_atomic_block": False})
 
     def test_3_record_is_rolled_back_with_the_receipt(self):
         line = self.make_line()
@@ -546,6 +554,11 @@ class WebhookRetryTests(TransactionTestCase):
             self.receive(line)
         line.refresh_from_db()
         self.assertEqual((line.quantity_received, ReceivingEvent.objects.count()), (0, 0))
+
+    def test_auto_4_first_send_skips_a_webhook_already_claimed(self):
+        with mock.patch("supplier_graph.views.claim", return_value=False):
+            post = self.receive(self.make_line())
+        post.assert_not_called()
 
     def test_4_no_url_no_record(self):
         self.receive(self.make_line(url=""))
@@ -596,6 +609,7 @@ class WebhookRetryTests(TransactionTestCase):
         self.receive(self.make_line(), side_effect=self.unreachable)
         self.receive(self.make_line(), side_effect=self.unreachable)
         OutboundWebhook.objects.filter(pk=OutboundWebhook.objects.last().pk).update(status="pending", attempts=0)
+        OutboundWebhook.objects.update(next_attempt_at=None)
         out = StringIO()
         with mock.patch("supplier_graph.webhooks.requests.post", **self.answering(200)) as post:
             call_command("retry_webhooks", stdout=out)
@@ -617,3 +631,133 @@ class AdminSessionTests(TestCase):
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 201)
+
+
+NOW = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+
+
+@override_settings(WEBHOOK_SECRET=SECRET)
+class AutoRetryTests(TestCase):
+    """Spec: docs/slices/auto_retry_spec.md."""
+
+    def make_record(self, age=timedelta(0), **fields):
+        line = make_order_line_unique(10)
+        supplier = line.purchase_order.supplier
+        supplier.webhook_url = "http://supplier.invalid/hook"
+        supplier.save()
+        record = OutboundWebhook.objects.create(supplier=supplier, event_type="order_line.partial", data={"a": 1})
+        OutboundWebhook.objects.filter(pk=record.pk).update(created_at=NOW - age, **fields)
+        record.refresh_from_db()
+        return record
+
+    def answer(self, code, **headers):
+        return {"return_value": mock.Mock(ok=code < 400, status_code=code, headers=headers)}
+
+    def send(self, record, **post_behaviour):
+        with (
+            mock.patch("django.utils.timezone.now", return_value=NOW),
+            mock.patch("supplier_graph.webhooks.requests.post", **post_behaviour) as post,
+        ):
+            result = send_outbound(record)
+        record.refresh_from_db()
+        return result, post
+
+    def test_1_waits_grow(self):
+        for before, wait in ((0, 30), (1, 120), (2, 600), (3, 3600), (9, 3600)):
+            with self.subTest(attempt=before + 1):
+                record = self.make_record(attempts=before)
+                self.send(record, **self.answer(500))
+                self.assertEqual((record.status, record.next_attempt_at), ("failed", NOW + timedelta(seconds=wait)))
+
+    def test_2_pass_sends_only_what_is_due(self):
+        due = self.make_record(status="failed", next_attempt_at=NOW)
+        self.make_record(status="failed", next_attempt_at=NOW + timedelta(seconds=1))
+        self.make_record(status="delivered")
+        self.make_record(status="given_up")
+        with (
+            mock.patch("django.utils.timezone.now", return_value=NOW),
+            mock.patch("supplier_graph.webhooks.requests.post", **self.answer(200)) as post,
+        ):
+            call_command("retry_webhooks", stdout=StringIO())
+        self.assertEqual(post.call_count, 1)
+        due.refresh_from_db()
+        self.assertEqual(due.status, "delivered")
+
+    def test_3_second_claim_loses(self):
+        record = self.make_record()
+        other = OutboundWebhook.objects.get(pk=record.pk)
+        self.assertTrue(claim(record))
+        self.assertFalse(claim(other))
+        result, post = self.send(other)
+        self.assertIsNone(result)
+        post.assert_not_called()
+
+    def test_5_claim_expires_after_60_seconds(self):
+        fresh = self.make_record(status="sending", claimed_at=NOW - timedelta(seconds=59))
+        stale = self.make_record(status="sending", claimed_at=NOW - timedelta(seconds=60))
+        with mock.patch("django.utils.timezone.now", return_value=NOW):
+            self.assertEqual((claim(fresh), claim(stale)), (False, True))
+
+    def test_6_hopeless_or_old_is_given_up(self):
+        for code in (400, 401, 403, 404, 410):
+            with self.subTest(code=code):
+                record = self.make_record()
+                self.send(record, **self.answer(code))
+                self.assertEqual((record.status, record.next_attempt_at), ("given_up", None))
+        old = self.make_record(age=timedelta(hours=24))
+        self.send(old, **self.answer(500))
+        self.assertEqual(old.status, "given_up")
+        young = self.make_record(age=timedelta(hours=23))
+        self.send(young, **self.answer(500))
+        self.assertEqual(young.status, "failed")
+
+    def test_7_retry_after_when_longer(self):
+        for header, wait in (("300", 300), ("5", 30), ("soon", 30)):
+            with self.subTest(header=header):
+                record = self.make_record()
+                self.send(record, **self.answer(429, **{"Retry-After": header}))
+                self.assertEqual(record.next_attempt_at, NOW + timedelta(seconds=wait))
+
+    def test_8_resend_ignores_the_schedule_but_not_a_claim(self):
+        for state in ("failed", "given_up"):
+            record = self.make_record(status=state, next_attempt_at=NOW + timedelta(days=999))
+            with mock.patch("supplier_graph.webhooks.requests.post", **self.answer(200)):
+                response = self.client.post(f"/api/demo/failed-webhooks/{record.pk}/resend/")
+            self.assertTrue(response.json()["delivered"], state)
+        busy = self.make_record(status="sending", claimed_at=timezone.now())
+        with mock.patch("supplier_graph.webhooks.requests.post") as post:
+            response = self.client.post(f"/api/demo/failed-webhooks/{busy.pk}/resend/")
+        self.assertEqual(
+            response.json(), {"delivered": False, "busy": True, "error": "This one is already being sent."}
+        )
+        post.assert_not_called()
+
+    def test_9_list_gives_state_and_next_try(self):
+        self.make_record(status="given_up")
+        (item,) = self.client.get("/api/demo/failed-webhooks/").json()
+        self.assertEqual((item["state"], item["next_attempt_at"]), ("given_up", None))
+
+    def test_10_watch_waits_after_each_pass_and_survives_an_error(self):
+        _, second = self.make_record(), self.make_record()
+        events = []
+
+        def post(*args, **kwargs):
+            events.append("send")
+            if len(events) == 1:
+                raise RuntimeError("boom")
+            return mock.Mock(ok=True, status_code=200)
+
+        def sleep(seconds):
+            events.append(seconds)
+            if events.count(seconds) == 2:
+                raise KeyboardInterrupt
+
+        with (
+            mock.patch("supplier_graph.webhooks.requests.post", side_effect=post),
+            mock.patch("time.sleep", side_effect=sleep),
+            self.assertLogs("supplier_graph", level="ERROR"),
+        ):
+            call_command("retry_webhooks", "--watch", stdout=StringIO())
+        self.assertEqual(events, ["send", "send", 30, 30])
+        second.refresh_from_db()
+        self.assertEqual(second.status, "delivered")

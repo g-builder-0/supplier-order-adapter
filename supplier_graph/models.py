@@ -107,13 +107,15 @@ class OutboundWebhook(models.Model):
     """
     One webhook addressed to one supplier, kept so that a send that did not
     arrive can be retried (D-039). Saved as pending with the delivery it
-    reports; marked delivered or failed after each send.
+    reports; claimed before each send, then marked delivered, failed or given up.
     """
 
     class Status(models.TextChoices):
         PENDING = "pending", "Not sent yet"
+        SENDING = "sending", "Being sent"
         DELIVERED = "delivered", "Delivered"
         FAILED = "failed", "Failed"
+        GIVEN_UP = "given_up", "Given up"
 
     supplier = models.ForeignKey(Supplier, on_delete=models.CASCADE, related_name="outbound_webhooks")
     event_type = models.CharField(max_length=100)
@@ -123,6 +125,9 @@ class OutboundWebhook(models.Model):
     attempts = models.PositiveIntegerField(default=0)
     last_error = models.CharField(max_length=200, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # When a sender claimed it (D-046), and when the loop may next try (D-044).
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["created_at", "id"]

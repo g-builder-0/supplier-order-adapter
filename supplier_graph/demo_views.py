@@ -75,8 +75,7 @@ class FailedWebhookView(APIView):
     """
     GET /api/demo/failed-webhooks/
 
-    Every webhook not yet delivered (failed, or saved and never sent), oldest
-    first, for the demo page's "Not delivered" list.
+    Every webhook not yet delivered, oldest first, for the demo page's "Not delivered" list.
     """
 
     def get(self, request):
@@ -89,6 +88,8 @@ class FailedWebhookView(APIView):
                     "supplier_name": record.supplier.name,
                     "attempts": record.attempts,
                     "error": record.last_error,
+                    "state": record.status,
+                    "next_attempt_at": record.next_attempt_at,
                     "payload": {"data": record.data},
                 }
                 for record in records
@@ -105,7 +106,9 @@ class ResendWebhookView(APIView):
 
     def post(self, request, pk):
         records = OutboundWebhook.objects.exclude(status=OutboundWebhook.Status.DELIVERED).select_related("supplier")
-        error = send_outbound(get_object_or_404(records, pk=pk))
+        error = send_outbound(get_object_or_404(records, pk=pk), manual=True)
+        if error is None:
+            return Response({"delivered": False, "busy": True, "error": "This one is already being sent."})
         return Response({"delivered": not error, "error": error})
 
 

@@ -170,3 +170,22 @@ test("retry 7. a failed webhook line says what, to whom, why and how often", () 
   );
   assert.ok(ui.failureText({ ...item, attempts: 3 }).endsWith("Tried 3 times."));
 });
+
+// Automatic retries (spec: docs/slices/auto_retry_spec.md).
+test("auto 9. a failed line says when it is next tried, or that it needs a person", () => {
+  const item = {
+    event_type: "order_line.partial",
+    supplier_name: "Titan Alloys",
+    error: "Could not reach the supplier's system.",
+    attempts: 2,
+    payload: { data: { purchase_order: "PO-1", sku: "SKU-1" } },
+  };
+  const at = "2026-01-10T12:02:00Z";
+  assert.ok(
+    ui.failureText({ ...item, state: "failed", next_attempt_at: at }).endsWith(
+      `Tried 2 times. Next try due ${new Date(at).toLocaleTimeString()}.`,
+    ),
+  );
+  assert.ok(ui.failureText({ ...item, state: "given_up" }).endsWith("Tried 2 times. Gave up: needs a person."));
+  assert.ok(ui.failureText({ ...item, state: "sending" }).endsWith("Being sent now."));
+});

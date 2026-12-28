@@ -20,7 +20,7 @@ from .serializers import (
     ReceivingEventSerializer,
     SupplierCertificationSerializer,
 )
-from .webhooks import dispatch_event, record_result, supplier_secret
+from .webhooks import claim, dispatch_event, record_result, supplier_secret
 
 # Phase 3: which order_line.* webhook event (if any) a given OrderLine.Status
 # maps to. PENDING has no event -- nothing has happened yet from a
@@ -147,6 +147,9 @@ class ReceivingEventCreateView(APIView):
             return
         event_type, data, record = webhook
         supplier = order_line.purchase_order.supplier
+        # The retry loop may have taken it in the moment since the commit (D-046).
+        if record is not None and not claim(record):
+            return
         error = dispatch_event(
             event_type, data, url=supplier.webhook_url, secret=supplier_secret(supplier.pk)
         )
