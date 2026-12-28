@@ -90,5 +90,6 @@ Each phase was built, then traced end-to-end with [Hunter](https://github.com/io
 - Demo data (suppliers, parts, prices, purchase orders) is invented by `seed_demo_data`; no real supplier or service is involved.
 - The demo page's DOM wiring (`demo.js`) is not run by any automated browser test; its pure helpers are unit-tested with Node, the page's colours and markup are checked from the rendered HTML and static files, and the wiring was checked by hand in a browser.
 - Only good units count as received. A damaged or mismatched delivery marks the line `flagged` until a later good delivery sets it to `partial` or `received`; returns, replacements and credits are not tracked. Lines recorded before this rule are not recalculated.
+- There is one webhook destination (`WEBHOOK_SUBSCRIBER_URL`) and one signing secret for all suppliers. Pointed at a real supplier's system, it would also send them other suppliers' orders and notes; real use needs an address and secret per supplier. A failed delivery is not retried.
 - `seed_demo_data` prints a `→` character and fails if the console encoding cannot show it (for example output piped on Windows). It works in a normal PowerShell window.
 - Webhook delivery has no retries, subscriber registration or audit trail beyond the demo log.

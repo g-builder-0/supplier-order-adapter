@@ -30,6 +30,7 @@ Make the demo page attractive and quick to use: see at a glance what is outstand
 6. The page shows a count per status, and for each line a progress bar (value received, maximum ordered) and a "Receive" button naming the line.
 7. The form offers the conditions as radio buttons, with a search box and an outstanding summary on the page.
 8. The stylesheet lays lines out as cards on narrow screens and keeps `hidden` elements hidden.
+9. The log's heading reads "Webhooks to suppliers (simulated)", with a line saying they are received by a stand-in subscriber inside this app, not by a real supplier.
 
 The earlier front-end cases (contrast, no `innerHTML`, message regions, status labels) still apply.
 

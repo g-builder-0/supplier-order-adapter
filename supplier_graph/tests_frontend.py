@@ -170,3 +170,7 @@ class RedesignTests(TestCase):
         self.assertRegex(css, r"@media \(max-width: \d+px\)")
         self.assertIn("content: attr(data-label)", css)
         self.assertRegex(css, r"\[hidden\]\s*\{\s*display:\s*none\s*!important")
+
+    def test_9_log_heading_says_which_way_webhooks_go(self):
+        self.assertIn("Webhooks to suppliers (simulated)", self.html)
+        self.assertIn("Received by a stand-in subscriber inside this app, not by a real supplier.", self.html)
