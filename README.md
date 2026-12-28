@@ -90,6 +90,7 @@ Each phase was built, then traced end-to-end with [Hunter](https://github.com/io
 - The demo page's DOM wiring (`demo.js`) is not run by any automated browser test; its pure helpers are unit-tested with Node, the page's colours and markup are checked from the rendered HTML and static files, and the wiring was checked by hand in a browser.
 - Only good units count as received. A damaged or mismatched delivery marks the line `flagged` until a later good delivery sets it to `partial` or `received`; returns, replacements and credits are not tracked. Lines recorded before this rule are not recalculated.
 - Over-delivery has no tolerance setting, and keeping, returning or paying for extras is not tracked. The warning is only on the demo page (the API accepts over-delivery without one), and it uses the quantities the page last showed, so a delivery recorded elsewhere since it loaded is not counted.
+- The same delivery submitted twice is counted twice.
 - Failed webhook deliveries are not retried or recorded. One supplier's secret cannot be changed on its own (changing `WEBHOOK_SECRET` changes all of them), and there is no page or command to hand a supplier their secret.
 - `seed_demo_data` prints a `→` character and fails if the console encoding cannot show it (for example output piped on Windows). It works in a normal PowerShell window.
 - Webhook delivery has no retries, subscriber registration or audit trail beyond the demo log.

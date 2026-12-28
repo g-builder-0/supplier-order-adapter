@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import F
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.response import Response
@@ -71,20 +72,27 @@ class ReceivingEventCreateView(APIView):
         quantity_received. A DAMAGED or MISMATCHED event adds nothing and
         marks the line FLAGGED; it stays in the delivery history. A GOOD event
         sets the status from the good total against quantity_ordered.
+
+        The database does the adding (D-038): order_line was read before this
+        transaction, so another delivery may have been saved since.
         """
         if event.condition in (
             ReceivingEvent.Condition.DAMAGED,
             ReceivingEvent.Condition.MISMATCHED,
         ):
+            order_line.refresh_from_db(fields=["quantity_received"])
             order_line.status = OrderLine.Status.FLAGGED
         else:
-            order_line.quantity_received += event.quantity
+            OrderLine.objects.filter(pk=order_line.pk).update(
+                quantity_received=F("quantity_received") + event.quantity
+            )
+            order_line.refresh_from_db(fields=["quantity_received"])
             if order_line.quantity_received >= order_line.quantity_ordered:
                 order_line.status = OrderLine.Status.RECEIVED
             else:
                 order_line.status = OrderLine.Status.PARTIAL
 
-        order_line.save(update_fields=["quantity_received", "status"])
+        order_line.save(update_fields=["status"])
 
     @staticmethod
     def _dispatch_status_event(order_line: OrderLine, event: ReceivingEvent) -> None:

@@ -30,6 +30,7 @@ from .models import (
     SupplierPart,
     WebhookDeliveryLog,
 )
+from .serializers import ReceivingEventCreateSerializer
 from .webhooks import dispatch_event, generate_signature, supplier_secret
 
 SECRET = "test-secret"
@@ -436,3 +437,39 @@ class OverDeliveryTests(APITestCase):
         html = self.client.get("/demo/").content.decode()
         self.assertEqual(html.count('<span class="over-mark">200 over</span>'), 1)
         self.assertEqual(html.count('<span class="over-mark" hidden></span>'), 1)
+
+
+class ConcurrentDeliveryTests(APITestCase):
+    """Spec: docs/slices/lost_updates_spec.md."""
+
+    def receive_after_another_delivery(self, condition):
+        """Another 100 good units are saved after the view has read the line."""
+        line = make_order_line(500)
+        save = ReceivingEventCreateSerializer.save
+
+        def save_after_other(serializer, **kwargs):
+            OrderLine.objects.filter(pk=line.pk).update(quantity_received=100)
+            return save(serializer, **kwargs)
+
+        with (
+            mock.patch.object(ReceivingEventCreateSerializer, "save", save_after_other),
+            mock.patch("supplier_graph.views.dispatch_event") as dispatch,
+        ):
+            response = self.client.post(
+                "/api/receiving-events/",
+                {"order_line": line.pk, "quantity": 100, "condition": condition},
+                format="json",
+            )
+        self.assertEqual(response.status_code, 201)
+        line.refresh_from_db()
+        return line, dispatch.call_args.args[1]
+
+    def test_1_both_good_deliveries_count(self):
+        line, data = self.receive_after_another_delivery("good")
+        self.assertEqual((line.quantity_received, line.status), (200, OrderLine.Status.PARTIAL))
+        self.assertEqual(data["quantity_received"], 200)
+
+    def test_2_damaged_delivery_does_not_overwrite_the_total(self):
+        line, data = self.receive_after_another_delivery("damaged")
+        self.assertEqual((line.quantity_received, line.status), (100, OrderLine.Status.FLAGGED))
+        self.assertEqual(data["quantity_received"], 100)
