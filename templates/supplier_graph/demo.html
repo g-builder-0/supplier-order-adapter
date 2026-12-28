@@ -49,6 +49,7 @@
         <td data-label="Progress">
           <progress value="{{ line.quantity_received }}" max="{{ line.quantity_ordered }}" aria-label="Units received"></progress>
           <span class="part-meta"><span class="qty-received">{{ line.quantity_received }}</span> of {{ line.quantity_ordered }}</span>
+          {% if line.quantity_over %}<span class="over-mark">{{ line.quantity_over }} over</span>{% else %}<span class="over-mark" hidden></span>{% endif %}
         </td>
         <td data-label="Status"><span class="badge line-status status-{{ line.status }}">{{ line.get_status_display }}</span></td>
         <td><button type="button" class="receive" aria-label="Receive {{ line.purchase_order.po_number }} {{ line.supplier_part.part.sku }}">Receive</button></td>
@@ -102,6 +103,15 @@
 </section>
 </div>
 </main>
+
+<dialog id="over-dialog" aria-labelledby="over-title" aria-describedby="over-text">
+  <h2 id="over-title">More than was ordered</h2>
+  <p id="over-text"></p>
+  <form method="dialog" class="dialog-actions">
+    <button value="cancel" autofocus>Cancel</button>
+    <button value="record" class="record">Record it</button>
+  </form>
+</dialog>
 
 {{ status_labels|json_script:"status-labels" }}
 <script src="{% static 'supplier_graph/demo.js' %}"></script>

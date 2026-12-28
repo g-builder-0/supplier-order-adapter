@@ -396,3 +396,43 @@ class GoodUnitsOnlyTests(APITestCase):
         line = make_order_line(10)
         result = self.receive(line, (10, "good"), (3, "damaged"))
         self.assertEqual(result, (10, OrderLine.Status.FLAGGED))
+
+
+class OverDeliveryTests(APITestCase):
+    """Spec: docs/slices/over_delivery_spec.md."""
+
+    # (received before, quantity, condition, received after, quantity_over), 500 ordered.
+    EXAMPLES = (
+        (0, 700, "good", 700, 200),
+        (300, 200, "good", 500, 0),
+        (500, 1, "good", 501, 1),
+        (0, 700, "damaged", 0, 0),
+        (700, 50, "damaged", 700, 200),
+    )
+
+    def test_1_webhook_says_how_many_are_over(self):
+        line = make_order_line(500)
+        for before, quantity, condition, after, over in self.EXAMPLES:
+            with self.subTest(before=before, quantity=quantity, condition=condition):
+                OrderLine.objects.filter(pk=line.pk).update(quantity_received=before)
+                with (
+                    mock.patch("supplier_graph.views.dispatch_event") as dispatch,
+                    self.captureOnCommitCallbacks(execute=True),
+                ):
+                    response = self.client.post(
+                        "/api/receiving-events/",
+                        {"order_line": line.pk, "quantity": quantity, "condition": condition},
+                        format="json",
+                    )
+                self.assertEqual(response.status_code, 201)
+                data = dispatch.call_args.args[1]
+                self.assertEqual((data["quantity_received"], data["quantity_over"]), (after, over))
+
+    def test_4_page_marks_only_lines_that_are_over(self):
+        over = make_order_line_unique(500)
+        exact = make_order_line_unique(500)
+        OrderLine.objects.filter(pk=over.pk).update(quantity_received=700)
+        OrderLine.objects.filter(pk=exact.pk).update(quantity_received=500)
+        html = self.client.get("/demo/").content.decode()
+        self.assertEqual(html.count('<span class="over-mark">200 over</span>'), 1)
+        self.assertEqual(html.count('<span class="over-mark" hidden></span>'), 1)

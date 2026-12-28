@@ -8,9 +8,11 @@ function describeResult(status, data, labels) {
     const ev = data.receiving_event;
     const line = data.order_line;
     const label = labels[line.status] ?? line.status;
+    const mark = overMark(line.quantity_ordered, line.quantity_received);
+    const over = mark ? `, ${mark}` : "";
     return {
       kind: "ok",
-      text: `Recorded ${ev.quantity} received (${ev.condition}). Order line is now ${label}: ${line.quantity_received} of ${line.quantity_ordered} received.`,
+      text: `Recorded ${ev.quantity} received (${ev.condition}). Order line is now ${label}: ${line.quantity_received} of ${line.quantity_ordered} received${over}.`,
     };
   }
   if (status === 400 && data && typeof data === "object") {
@@ -39,6 +41,17 @@ function outstanding(ordered, received) {
   return Math.max(ordered - received, 0);
 }
 
+function overMark(ordered, received) {
+  return received > ordered ? `${received - ordered} over` : "";
+}
+
+// Only good units count towards the order (D-024), so only they can take a line over.
+function overDeliveryWarning(ordered, received, quantity, condition) {
+  const total = received + quantity;
+  if (condition !== "good" || total <= ordered) return "";
+  return `This makes ${total} received of ${ordered} ordered, ${overMark(ordered, total)}. Record it anyway?`;
+}
+
 function matchesFilter(line, status, query) {
   if (status !== "all" && line.status !== status) return false;
   const text = line.search.toLowerCase();
@@ -54,7 +67,8 @@ function countByStatus(statuses) {
 function deliveryHeadline(payload) {
   const data = payload && payload.data;
   if (!data || !data.purchase_order || !data.sku) return "";
-  return `${data.purchase_order} · ${data.sku}: ${data.quantity_received} of ${data.quantity_ordered} received (delivery: ${data.condition})`;
+  const over = data.quantity_over ? `, ${data.quantity_over} over` : "";
+  return `${data.purchase_order} · ${data.sku}: ${data.quantity_received} of ${data.quantity_ordered} received${over} (delivery: ${data.condition})`;
 }
 
 function recipient(delivery) {
@@ -76,6 +90,8 @@ if (typeof module !== "undefined") {
     deliveryHeadline,
     conditionHint,
     recipient,
+    overMark,
+    overDeliveryWarning,
   };
 }
 
@@ -121,6 +137,18 @@ if (typeof document !== "undefined") {
 
   const selectedRow = () => rows.find((row) => row.dataset.orderLineId === form.order_line.value);
 
+  const overDialog = document.getElementById("over-dialog");
+
+  // Resolves to true only if "Record it" is chosen; Cancel and Escape both decline.
+  function confirmOver(text) {
+    document.getElementById("over-text").textContent = text;
+    overDialog.returnValue = "";
+    overDialog.showModal();
+    return new Promise((resolve) => {
+      overDialog.addEventListener("close", () => resolve(overDialog.returnValue === "record"), { once: true });
+    });
+  }
+
   function applyFilter() {
     let shown = 0;
     for (const row of rows) {
@@ -152,6 +180,9 @@ if (typeof document !== "undefined") {
     row.dataset.received = line.quantity_received;
     row.querySelector(".qty-received").textContent = line.quantity_received;
     row.querySelector("progress").value = line.quantity_received;
+    const mark = row.querySelector(".over-mark");
+    mark.textContent = overMark(line.quantity_ordered, line.quantity_received);
+    mark.hidden = mark.textContent === "";
     const badge = row.querySelector(".line-status");
     badge.textContent = STATUS_LABELS[line.status] ?? line.status;
     badge.className = "badge line-status status-" + line.status;
@@ -192,6 +223,15 @@ if (typeof document !== "undefined") {
       condition: form.condition.value,
       supplier_note: form.supplier_note.value,
     };
+
+    const chosen = selectedRow();
+    const warning = chosen
+      ? overDeliveryWarning(Number(chosen.dataset.ordered), Number(chosen.dataset.received), body.quantity, body.condition)
+      : "";
+    if (warning && !(await confirmOver(warning))) {
+      showMessage("info", "Not recorded. Check the quantity and submit again.");
+      return;
+    }
 
     submitButton.disabled = true;
     showMessage("info", "Submitting…");

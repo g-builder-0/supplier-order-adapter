@@ -97,6 +97,11 @@ class OrderLine(models.Model):
     def __str__(self):
         return f"{self.purchase_order.po_number} / {self.supplier_part.part.sku}"
 
+    @property
+    def quantity_over(self):
+        """Good units received beyond what was ordered (D-036)."""
+        return max(self.quantity_received - self.quantity_ordered, 0)
+
 
 class WebhookDeliveryLog(models.Model):
     """

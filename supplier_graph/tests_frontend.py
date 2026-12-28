@@ -174,3 +174,20 @@ class RedesignTests(TestCase):
     def test_9_log_heading_says_which_way_webhooks_go(self):
         self.assertIn("Webhooks to suppliers (simulated)", self.html)
         self.assertIn("Received by a stand-in subscriber inside this app, not by a real supplier.", self.html)
+
+
+class OverDeliveryDialogTests(TestCase):
+    """Case 3 of docs/slices/over_delivery_spec.md, as far as it shows in the files."""
+
+    def test_3_page_has_a_dialog_with_cancel_first(self):
+        html = self.client.get("/demo/").content.decode()
+        self.assertRegex(html, r'<dialog id="over-dialog" aria-labelledby="over-title" aria-describedby="over-text">')
+        self.assertRegex(html, r'<button value="cancel" autofocus>Cancel</button>\s*<button value="record"')
+        script = read_static("supplier_graph/demo.js")
+        self.assertIn("showModal()", script)
+        self.assertIn('returnValue = ""', script)
+
+        # The script is not run here, so these only guard the wiring against being dropped.
+        self.assertIn('overDialog.returnValue === "record"', script)
+        self.assertIn("!(await confirmOver(warning))", script)
+        self.assertIn('mark.hidden = mark.textContent === ""', script)

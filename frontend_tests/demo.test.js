@@ -113,3 +113,40 @@ test("supplier 6. a delivery says which supplier it went to", () => {
   assert.strictEqual(ui.recipient({ supplier_name: "Titan Alloys" }), "To Titan Alloys");
   assert.strictEqual(ui.recipient({ supplier_name: null }), "");
 });
+
+// Over-delivery (spec: docs/slices/over_delivery_spec.md).
+test("over 2. warns only when good units would pass the order", () => {
+  assert.strictEqual(
+    ui.overDeliveryWarning(500, 0, 700, "good"),
+    "This makes 700 received of 500 ordered, 200 over. Record it anyway?",
+  );
+  assert.strictEqual(ui.overDeliveryWarning(500, 300, 200, "good"), "");
+  assert.strictEqual(
+    ui.overDeliveryWarning(500, 500, 1, "good"),
+    "This makes 501 received of 500 ordered, 1 over. Record it anyway?",
+  );
+  assert.strictEqual(ui.overDeliveryWarning(500, 0, 700, "damaged"), "");
+  assert.strictEqual(ui.overDeliveryWarning(500, 700, 50, "damaged"), "");
+  assert.strictEqual(ui.overDeliveryWarning(500, 700, 50, "mismatched"), "");
+});
+
+test("over 4. the line mark is empty unless the line is over", () => {
+  assert.strictEqual(ui.overMark(500, 700), "200 over");
+  assert.strictEqual(ui.overMark(500, 500), "");
+  assert.strictEqual(ui.overMark(500, 200), "");
+});
+
+test("over 5. message and log line say how many are over", () => {
+  const data = {
+    receiving_event: { quantity: 700, condition: "good" },
+    order_line: { quantity_received: 700, quantity_ordered: 500, status: "received" },
+  };
+  assert.strictEqual(
+    describeResult(201, data, LABELS).text,
+    "Recorded 700 received (good). Order line is now Received: 700 of 500 received, 200 over.",
+  );
+  const payload = {
+    data: { purchase_order: "PO-1", sku: "SKU-1", quantity_received: 700, quantity_ordered: 500, quantity_over: 200, condition: "good" },
+  };
+  assert.strictEqual(ui.deliveryHeadline(payload), "PO-1 · SKU-1: 700 of 500 received, 200 over (delivery: good)");
+});

@@ -107,6 +107,7 @@ class ReceivingEventCreateView(APIView):
                 "sku": order_line.supplier_part.part.sku,
                 "quantity_ordered": order_line.quantity_ordered,
                 "quantity_received": order_line.quantity_received,
+                "quantity_over": order_line.quantity_over,
                 "status": order_line.status,
                 "receiving_event_id": event.pk,
                 "condition": event.condition,
