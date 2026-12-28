@@ -84,6 +84,12 @@ button.receive:hover { color: #ffffff; background: #4338ca; }
 summary { cursor: pointer; margin-top: 0.4rem; font-size: 0.82rem; }
 pre.raw { font-family: ui-monospace, Consolas, monospace; font-size: 0.78rem; color: #172033; background: #f6f6f6; padding: 0.6rem; border-radius: 8px; margin: 0.4rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow-y: auto; }
 
+.failed { color: #8f0000; background: #fde3e3; border-radius: 10px; padding: 0.7rem 0.9rem; margin-bottom: 0.75rem; }
+.failed h3 { font-size: 0.95rem; margin: 0; }
+.failed ul { list-style: none; margin: 0; padding: 0; }
+.failed li { display: flex; flex-wrap: wrap; gap: 0.6rem; justify-content: space-between; align-items: center; margin-top: 0.5rem; font-size: 0.9rem; }
+button.resend { font: inherit; font-weight: 600; min-height: 2.25rem; padding: 0.4rem 0.9rem; border: 1px solid #4338ca; border-radius: 10px; cursor: pointer; color: #3730a3; background: #ffffff; }
+button.resend:disabled { color: #ffffff; background: #595959; cursor: progress; }
 .log { list-style: none; margin: 0; padding: 0; max-height: 26rem; overflow-y: auto; }
 .log-entry { border-bottom: 1px solid #e9ecf4; padding: 0.7rem 0.4rem; }
 .log-entry.is-new { color: #172033; background: #fff7d6; }

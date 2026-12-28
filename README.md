@@ -8,7 +8,7 @@ A Django REST Framework service that keeps a supplier graph, an order line's rec
 
 - **Knowledge graph** of suppliers, parts, and certifications — "who else can supply this part, and at what lead time/price/certification level" — answered with plain `select_related` queries (no N+1s; verified via Hunter trace, see below).
 - **Receiving workflow** — recording a receiving event against an order line, inside a transaction, recomputing that line's received quantity and status (`pending` → `partial`/`received`/`flagged`). Over-delivery is accepted: the demo page asks for confirmation first, and the supplier's webhook states how many units are over (`quantity_over`).
-- **Webhook dispatcher** — after a receiving event commits, an HMAC-SHA256-signed `order_line.*` event is POSTed to a subscriber URL, outside the DB transaction so a slow/down subscriber never holds a lock open.
+- **Webhook dispatcher** — after a receiving event commits, an HMAC-SHA256-signed `order_line.*` event is POSTed to a subscriber URL, outside the DB transaction so a slow/down subscriber never holds a lock open. A send that does not get a 2xx answer is kept, listed on the desk under "Not delivered", and can be resent there or with `python manage.py retry_webhooks`.
 - **Minimal demo UI** (`/demo/`) — a self-contained page to submit a receiving event and watch the order line's status and the webhook delivery log update live, without needing a separate frontend or a second terminal. Status tiles and search narrow the order lines, and each line has a "Receive" button that fills in the outstanding quantity.
 
 ## Setup
@@ -71,6 +71,8 @@ python manage.py makemigrations --check --dry-run
 | `POST /api/receiving-events/` | Record a receiving event against an order line; recomputes that line's status and dispatches a signed webhook. |
 | `GET /api/parts/<sku>/suppliers/` | Every supplier for a given part, with lead time, certification level, and price — "who else could supply this." |
 | `GET /api/suppliers/<pk>/certifications/` | Every part a given supplier is certified/able to provide. |
+| `GET /api/demo/failed-webhooks/` | Webhooks not yet delivered (demo-only). |
+| `POST /api/demo/failed-webhooks/<id>/resend/` | Retry one of them (demo-only, no login). |
 | `GET /api/demo/webhook-log/` | Last 20 webhook deliveries received (demo-only; backs the `/demo/` page's live log). |
 | `POST /api/demo/webhook-receiver/<supplier id>/` | Demo-only stand-in for one supplier's system — verifies the HMAC signature and logs the delivery. |
 
@@ -91,6 +93,7 @@ Each phase was built, then traced end-to-end with [Hunter](https://github.com/io
 - Only good units count as received. A damaged or mismatched delivery marks the line `flagged` until a later good delivery sets it to `partial` or `received`; returns, replacements and credits are not tracked. Lines recorded before this rule are not recalculated.
 - Over-delivery has no tolerance setting, and keeping, returning or paying for extras is not tracked. The warning is only on the demo page (the API accepts over-delivery without one), and it uses the quantities the page last showed, so a delivery recorded elsewhere since it loaded is not counted.
 - The same delivery submitted twice is counted twice.
-- Failed webhook deliveries are not retried or recorded. One supplier's secret cannot be changed on its own (changing `WEBHOOK_SECRET` changes all of them), and there is no page or command to hand a supplier their secret.
+- Retries are not automatic: someone clicks "Resend" or runs (or schedules) `retry_webhooks`. There is no backoff or attempt limit. A resent event carries the figures from when it was made, so it can arrive after a newer one; a receiver can order or de-duplicate by `receiving_event_id`. A resend run while the first send is still in flight can deliver twice.
+- One supplier's secret cannot be changed on its own (changing `WEBHOOK_SECRET` changes all of them), and there is no page or command to hand a supplier their secret.
 - `seed_demo_data` prints a `→` character and fails if the console encoding cannot show it (for example output piped on Windows). It works in a normal PowerShell window.
-- Webhook delivery has no retries, subscriber registration or audit trail beyond the demo log.
+- There is no webhook subscriber registration.

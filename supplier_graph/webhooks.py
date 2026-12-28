@@ -4,8 +4,8 @@ POSTs it to a subscriber, so the subscriber can verify the delivery
 actually came from this service and wasn't altered in transit.
 
 Each supplier has its own URL (Supplier.webhook_url) and its own secret
-(supplier_secret). There is no registration page, delivery audit or retry
-logic.
+(supplier_secret). Each send is recorded as an OutboundWebhook, which can be
+retried (D-039, D-040). There is no registration page or background worker.
 """
 
 import hashlib
@@ -45,7 +45,7 @@ def supplier_secret(supplier_id: int) -> str:
     return hmac.new(settings.WEBHOOK_SECRET.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
-def dispatch_event(event_type: str, data: dict, *, url: str, secret: str) -> None:
+def dispatch_event(event_type: str, data: dict, *, url: str, secret: str) -> str:
     """
     Sign one event with the supplier's secret and POST it to their URL.
 
@@ -55,12 +55,13 @@ def dispatch_event(event_type: str, data: dict, *, url: str, secret: str) -> Non
     HTTP call ties a lock's lifetime to a dependency this process
     doesn't control.
 
-    If the supplier has no URL, logs and returns rather than raising — it
-    shouldn't break the receiving flow that triggered this event.
+    Returns "" if the supplier's system answered 2xx, otherwise a
+    plain-language reason. It never raises for a failed send, so it cannot
+    break the receiving flow that triggered this event.
     """
     if not url:
         logger.info("supplier has no webhook URL; skipping %s", event_type)
-        return
+        return "This supplier has no webhook URL. Add one, then resend."
 
     body = {"event_type": event_type, "data": data}
     signature = generate_signature(body, secret)
@@ -82,3 +83,30 @@ def dispatch_event(event_type: str, data: dict, *, url: str, secret: str) -> Non
         )
     except requests.exceptions.RequestException as exc:
         logger.warning("webhook %s delivery to %s failed: %s", event_type, url, exc)
+        return "Could not reach the supplier's system."
+    if not response.ok:
+        return f"The supplier's system answered with error {response.status_code}."
+    return ""
+
+
+def record_result(record, error: str) -> None:
+    """Note the outcome of one send attempt; "" means it was delivered."""
+    record.attempts += 1
+    record.status = record.Status.FAILED if error else record.Status.DELIVERED
+    record.last_error = error
+    record.save(update_fields=["attempts", "status", "last_error"])
+
+
+def send_outbound(record) -> str:
+    """
+    Send one recorded webhook to the supplier's current URL and note the
+    result on it. Returns dispatch_event's reason, "" if delivered. Without
+    a URL nothing is sent, so no attempt is counted.
+    """
+    supplier = record.supplier
+    error = dispatch_event(
+        record.event_type, record.data, url=supplier.webhook_url, secret=supplier_secret(supplier.pk)
+    )
+    if supplier.webhook_url:
+        record_result(record, error)
+    return error

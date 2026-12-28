@@ -23,6 +23,7 @@ from rest_framework.test import APITestCase
 from .models import (
     CertificationLevel,
     OrderLine,
+    OutboundWebhook,
     Part,
     PurchaseOrder,
     ReceivingEvent,
@@ -473,3 +474,130 @@ class ConcurrentDeliveryTests(APITestCase):
         line, data = self.receive_after_another_delivery("damaged")
         self.assertEqual((line.quantity_received, line.status), (100, OrderLine.Status.FLAGGED))
         self.assertEqual(data["quantity_received"], 100)
+
+
+@override_settings(WEBHOOK_SECRET=SECRET)
+class WebhookRetryTests(TransactionTestCase):
+    """Spec: docs/slices/webhook_retries_spec.md."""
+
+    url = "http://supplier.invalid/hook"
+    unreachable = requests.exceptions.ConnectionError("down")
+
+    def make_line(self, url=url):
+        line = make_order_line_unique(10)
+        Supplier.objects.filter(pk=line.purchase_order.supplier_id).update(webhook_url=url)
+        return line
+
+    def receive(self, line, **post_behaviour):
+        with mock.patch("supplier_graph.webhooks.requests.post", **post_behaviour) as post:
+            response = self.client.post(
+                "/api/receiving-events/",
+                {"order_line": line.pk, "quantity": 4, "condition": "good"},
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 201)
+        return post
+
+    def answering(self, code):
+        return {"return_value": mock.Mock(ok=code < 400, status_code=code)}
+
+    def state(self):
+        record = OutboundWebhook.objects.get()
+        return record.status, record.attempts
+
+    def test_1_answered_is_delivered(self):
+        self.receive(self.make_line(), **self.answering(200))
+        self.assertEqual(self.state(), ("delivered", 1))
+        self.assertEqual(self.client.get("/api/demo/failed-webhooks/").json(), [])
+
+    def test_2_error_answer_is_failed_and_listed(self):
+        self.receive(self.make_line(), **self.answering(500))
+        self.assertEqual(self.state(), ("failed", 1))
+        (item,) = self.client.get("/api/demo/failed-webhooks/").json()
+        self.assertEqual(item["error"], "The supplier's system answered with error 500.")
+        self.assertEqual(item["event_type"], "order_line.partial")
+
+    def test_2_unreachable_is_failed_and_the_receipt_stays(self):
+        line = self.make_line()
+        self.receive(line, side_effect=self.unreachable)
+        self.assertEqual(self.state(), ("failed", 1))
+        self.assertEqual(OutboundWebhook.objects.get().last_error, "Could not reach the supplier's system.")
+        line.refresh_from_db()
+        self.assertEqual(line.quantity_received, 4)
+
+    def test_3_pending_record_exists_before_the_send(self):
+        seen = {}
+
+        def look(*args, **kwargs):
+            seen["state"] = self.state()
+            seen["in_atomic_block"] = connection.in_atomic_block
+            return mock.Mock(ok=True, status_code=200)
+
+        self.receive(self.make_line(), side_effect=look)
+        self.assertEqual(seen, {"state": ("pending", 0), "in_atomic_block": False})
+
+    def test_3_record_is_rolled_back_with_the_receipt(self):
+        line = self.make_line()
+        with (
+            mock.patch.object(OutboundWebhook.objects, "create", side_effect=RuntimeError("disk")),
+            self.assertRaises(RuntimeError),
+        ):
+            self.receive(line)
+        line.refresh_from_db()
+        self.assertEqual((line.quantity_received, ReceivingEvent.objects.count()), (0, 0))
+
+    def test_4_no_url_no_record(self):
+        self.receive(self.make_line(url=""))
+        self.assertEqual(OutboundWebhook.objects.count(), 0)
+
+    def resend(self, pk, **post_behaviour):
+        with mock.patch("supplier_graph.webhooks.requests.post", **post_behaviour) as post:
+            response = self.client.post(f"/api/demo/failed-webhooks/{pk}/resend/")
+        return response, post
+
+    def test_5_resend_uses_same_body_and_current_url(self):
+        line = self.make_line()
+        first = self.receive(line, side_effect=self.unreachable)
+        Supplier.objects.filter(pk=line.purchase_order.supplier_id).update(webhook_url="http://fixed.invalid/hook")
+        record = OutboundWebhook.objects.get()
+        response, post = self.resend(record.pk, **self.answering(200))
+        self.assertEqual((response.status_code, response.json()["delivered"]), (200, True))
+        args, kwargs = post.call_args
+        self.assertEqual(args[0], "http://fixed.invalid/hook")
+        self.assertEqual(kwargs["json"], first.call_args.kwargs["json"])
+        secret = expected_secret(line.purchase_order.supplier_id)
+        self.assertEqual(kwargs["headers"]["X-Webhook-Signature"], generate_signature(kwargs["json"], secret))
+        self.assertEqual(self.state(), ("delivered", 2))
+
+        again, post = self.resend(record.pk)
+        self.assertEqual(again.status_code, 404)
+        post.assert_not_called()
+
+    def test_5_failed_resend_says_why(self):
+        self.receive(self.make_line(), side_effect=self.unreachable)
+        response, _ = self.resend(OutboundWebhook.objects.get().pk, **self.answering(503))
+        self.assertEqual(
+            response.json(), {"delivered": False, "error": "The supplier's system answered with error 503."}
+        )
+        self.assertEqual(self.state(), ("failed", 2))
+
+    def test_5_resend_without_url_is_not_counted(self):
+        line = self.make_line()
+        self.receive(line, side_effect=self.unreachable)
+        Supplier.objects.filter(pk=line.purchase_order.supplier_id).update(webhook_url="")
+        response, post = self.resend(OutboundWebhook.objects.get().pk)
+        self.assertEqual(response.json()["error"], "This supplier has no webhook URL. Add one, then resend.")
+        post.assert_not_called()
+        self.assertEqual(self.state(), ("failed", 1))
+
+    def test_6_command_resends_failed_and_pending_only(self):
+        self.receive(self.make_line(), **self.answering(200))
+        self.receive(self.make_line(), side_effect=self.unreachable)
+        self.receive(self.make_line(), side_effect=self.unreachable)
+        OutboundWebhook.objects.filter(pk=OutboundWebhook.objects.last().pk).update(status="pending", attempts=0)
+        out = StringIO()
+        with mock.patch("supplier_graph.webhooks.requests.post", **self.answering(200)) as post:
+            call_command("retry_webhooks", stdout=out)
+        self.assertEqual(post.call_count, 2)
+        self.assertEqual(out.getvalue().strip(), "Resent 2: 2 delivered, 0 still not delivered.")
+        self.assertEqual(OutboundWebhook.objects.exclude(status="delivered").count(), 0)

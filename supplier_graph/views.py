@@ -5,7 +5,14 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import OrderLine, Part, ReceivingEvent, Supplier, SupplierPart
+from .models import (
+    OrderLine,
+    OutboundWebhook,
+    Part,
+    ReceivingEvent,
+    Supplier,
+    SupplierPart,
+)
 from .serializers import (
     OrderLineStatusSerializer,
     PartSupplierSerializer,
@@ -13,7 +20,7 @@ from .serializers import (
     ReceivingEventSerializer,
     SupplierCertificationSerializer,
 )
-from .webhooks import dispatch_event, supplier_secret
+from .webhooks import dispatch_event, record_result, supplier_secret
 
 # Phase 3: which order_line.* webhook event (if any) a given OrderLine.Status
 # maps to. PENDING has no event -- nothing has happened yet from a
@@ -48,12 +55,13 @@ class ReceivingEventCreateView(APIView):
         with transaction.atomic():
             event = serializer.save()
             self._apply_receipt(order_line, event)
+            webhook = self._queue_status_event(order_line, event)
 
         # Fired after the transaction above has committed, deliberately
         # outside transaction.atomic() -- this is a network call, and a
         # webhook subscriber being slow or down shouldn't hold the DB
         # transaction (or its locks) open while we wait on it.
-        self._dispatch_status_event(order_line, event)
+        self._dispatch_status_event(order_line, webhook)
 
         return Response(
             {
@@ -95,11 +103,15 @@ class ReceivingEventCreateView(APIView):
         order_line.save(update_fields=["status"])
 
     @staticmethod
-    def _dispatch_status_event(order_line: OrderLine, event: ReceivingEvent) -> None:
+    def _queue_status_event(order_line: OrderLine, event: ReceivingEvent):
         """
-        Fire the order_line.* webhook event (if any) for order_line's
-        CURRENT status -- i.e. after _apply_receipt has already updated
-        and saved it. No event fires for PENDING (nothing's happened yet).
+        Build the order_line.* webhook (if any) for order_line's CURRENT
+        status -- i.e. after _apply_receipt has already updated and saved
+        it. No event for PENDING (nothing's happened yet).
+
+        Returns (event_type, data, record). For a supplier with a URL the
+        record is saved as pending, inside the caller's transaction, so a
+        send that fails or never happens can be retried (D-039).
         """
         event_type = _STATUS_EVENT_TYPES.get(order_line.status)
         if event_type is None:
@@ -107,23 +119,35 @@ class ReceivingEventCreateView(APIView):
 
         # Only the supplier who holds this order is told about it (D-031).
         supplier = order_line.purchase_order.supplier
-        dispatch_event(
-            event_type,
-            {
-                "order_line_id": order_line.pk,
-                "purchase_order": order_line.purchase_order.po_number,
-                "sku": order_line.supplier_part.part.sku,
-                "quantity_ordered": order_line.quantity_ordered,
-                "quantity_received": order_line.quantity_received,
-                "quantity_over": order_line.quantity_over,
-                "status": order_line.status,
-                "receiving_event_id": event.pk,
-                "condition": event.condition,
-                "supplier_note": event.supplier_note,
-            },
-            url=supplier.webhook_url,
-            secret=supplier_secret(supplier.pk),
+        data = {
+            "order_line_id": order_line.pk,
+            "purchase_order": order_line.purchase_order.po_number,
+            "sku": order_line.supplier_part.part.sku,
+            "quantity_ordered": order_line.quantity_ordered,
+            "quantity_received": order_line.quantity_received,
+            "quantity_over": order_line.quantity_over,
+            "status": order_line.status,
+            "receiving_event_id": event.pk,
+            "condition": event.condition,
+            "supplier_note": event.supplier_note,
+        }
+        record = None
+        if supplier.webhook_url:
+            record = OutboundWebhook.objects.create(supplier=supplier, event_type=event_type, data=data)
+        return event_type, data, record
+
+    @staticmethod
+    def _dispatch_status_event(order_line: OrderLine, webhook) -> None:
+        """Send what _queue_status_event built, and note the result."""
+        if webhook is None:
+            return
+        event_type, data, record = webhook
+        supplier = order_line.purchase_order.supplier
+        error = dispatch_event(
+            event_type, data, url=supplier.webhook_url, secret=supplier_secret(supplier.pk)
         )
+        if record is not None:
+            record_result(record, error)
 
 
 class PartSuppliersView(APIView):

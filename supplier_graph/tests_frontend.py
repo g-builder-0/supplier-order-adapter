@@ -191,3 +191,14 @@ class OverDeliveryDialogTests(TestCase):
         self.assertIn('overDialog.returnValue === "record"', script)
         self.assertIn("!(await confirmOver(warning))", script)
         self.assertIn('mark.hidden = mark.textContent === ""', script)
+
+
+class FailedWebhookListTests(TestCase):
+    """Case 7 of docs/slices/webhook_retries_spec.md."""
+
+    def test_7_page_has_the_list_and_the_script_resends(self):
+        html = self.client.get("/demo/").content.decode()
+        self.assertRegex(html, r'<div id="failed" class="failed" hidden>\s*<h3>Not delivered</h3>')
+        script = read_static("supplier_graph/demo.js")
+        self.assertIn('fetch("/api/demo/failed-webhooks/")', script)
+        self.assertIn("/resend/", script)

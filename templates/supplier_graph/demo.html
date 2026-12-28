@@ -98,6 +98,11 @@
 <section class="card activity" aria-labelledby="log-heading">
   <h2 id="log-heading">Webhooks to suppliers (simulated)</h2>
   <p class="hint log-intro">Received by a stand-in subscriber inside this app, not by a real supplier. Updates every 2 seconds.</p>
+  <div id="failed" class="failed" hidden>
+    <h3>Not delivered</h3>
+    <ul id="failed-list"></ul>
+  </div>
+  <p id="failed-status" class="hint" role="status" tabindex="-1"></p>
   <ol id="log" class="log"><li class="empty">Waiting for deliveries…</li></ol>
   <p id="announcer" class="visually-hidden" aria-live="polite"></p>
 </section>

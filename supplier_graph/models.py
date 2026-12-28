@@ -103,6 +103,34 @@ class OrderLine(models.Model):
         return max(self.quantity_received - self.quantity_ordered, 0)
 
 
+class OutboundWebhook(models.Model):
+    """
+    One webhook addressed to one supplier, kept so that a send that did not
+    arrive can be retried (D-039). Saved as pending with the delivery it
+    reports; marked delivered or failed after each send.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Not sent yet"
+        DELIVERED = "delivered", "Delivered"
+        FAILED = "failed", "Failed"
+
+    supplier = models.ForeignKey(Supplier, on_delete=models.CASCADE, related_name="outbound_webhooks")
+    event_type = models.CharField(max_length=100)
+    # The "data" part of the body, resent unchanged (D-041).
+    data = models.JSONField()
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    attempts = models.PositiveIntegerField(default=0)
+    last_error = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+    def __str__(self):
+        return f"{self.event_type} to {self.supplier} ({self.status})"
+
+
 class WebhookDeliveryLog(models.Model):
     """
     Phase 6 demo-only record of a webhook delivery. Not a real delivery

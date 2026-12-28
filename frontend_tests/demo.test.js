@@ -150,3 +150,23 @@ test("over 5. message and log line say how many are over", () => {
   };
   assert.strictEqual(ui.deliveryHeadline(payload), "PO-1 · SKU-1: 700 of 500 received, 200 over (delivery: good)");
 });
+
+// Webhook retries (spec: docs/slices/webhook_retries_spec.md).
+test("retry 7. a failed webhook line says what, to whom, why and how often", () => {
+  const item = {
+    event_type: "order_line.partial",
+    supplier_name: "Titan Alloys",
+    error: "Could not reach the supplier's system.",
+    attempts: 1,
+    payload: { data: { purchase_order: "PO-1", sku: "SKU-1" } },
+  };
+  assert.strictEqual(
+    ui.failureText(item),
+    "PO-1 · SKU-1 to Titan Alloys (order_line.partial). Could not reach the supplier's system. Tried 1 time.",
+  );
+  assert.strictEqual(
+    ui.failureText({ ...item, attempts: 0, error: "" }),
+    "PO-1 · SKU-1 to Titan Alloys (order_line.partial). Not sent yet.",
+  );
+  assert.ok(ui.failureText({ ...item, attempts: 3 }).endsWith("Tried 3 times."));
+});

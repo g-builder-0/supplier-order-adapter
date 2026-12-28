@@ -15,9 +15,9 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import OrderLine, Supplier, WebhookDeliveryLog
+from .models import OrderLine, OutboundWebhook, Supplier, WebhookDeliveryLog
 from .serializers import WebhookDeliveryLogSerializer
-from .webhooks import generate_signature, supplier_secret
+from .webhooks import generate_signature, send_outbound, supplier_secret
 
 # How many recent deliveries the demo page's log panel shows.
 WEBHOOK_LOG_DISPLAY_LIMIT = 20
@@ -69,6 +69,44 @@ class WebhookLogView(APIView):
     def get(self, request):
         deliveries = WebhookDeliveryLog.objects.select_related("supplier")[:WEBHOOK_LOG_DISPLAY_LIMIT]
         return Response(WebhookDeliveryLogSerializer(deliveries, many=True).data)
+
+
+class FailedWebhookView(APIView):
+    """
+    GET /api/demo/failed-webhooks/
+
+    Every webhook not yet delivered (failed, or saved and never sent), oldest
+    first, for the demo page's "Not delivered" list.
+    """
+
+    def get(self, request):
+        records = OutboundWebhook.objects.exclude(status=OutboundWebhook.Status.DELIVERED).select_related("supplier")
+        return Response(
+            [
+                {
+                    "id": record.pk,
+                    "event_type": record.event_type,
+                    "supplier_name": record.supplier.name,
+                    "attempts": record.attempts,
+                    "error": record.last_error,
+                    "payload": {"data": record.data},
+                }
+                for record in records
+            ]
+        )
+
+
+class ResendWebhookView(APIView):
+    """POST /api/demo/failed-webhooks/<pk>/resend/ -- one retry of one webhook."""
+
+    # Like the rest of the demo there is no login; without this an admin session
+    # in the same browser would make the page's request fail the CSRF check.
+    authentication_classes = []
+
+    def post(self, request, pk):
+        records = OutboundWebhook.objects.exclude(status=OutboundWebhook.Status.DELIVERED).select_related("supplier")
+        error = send_outbound(get_object_or_404(records, pk=pk))
+        return Response({"delivered": not error, "error": error})
 
 
 class DemoPageView(TemplateView):

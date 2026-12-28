@@ -79,6 +79,13 @@ function conditionHint(condition) {
   return condition === "good" ? "Counts towards the order." : "Does not count towards the order, and flags the line.";
 }
 
+function failureText(item) {
+  const data = item.payload.data;
+  const what = `${data.purchase_order} · ${data.sku} to ${item.supplier_name} (${item.event_type}).`;
+  if (item.attempts === 0) return `${what} Not sent yet.`;
+  return `${what} ${item.error} Tried ${item.attempts} ${item.attempts === 1 ? "time" : "times"}.`;
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     describeResult,
@@ -92,6 +99,7 @@ if (typeof module !== "undefined") {
     recipient,
     overMark,
     overDeliveryWarning,
+    failureText,
   };
 }
 
@@ -235,6 +243,7 @@ if (typeof document !== "undefined") {
 
     submitButton.disabled = true;
     showMessage("info", "Submitting…");
+    document.getElementById("failed-status").textContent = "";
 
     try {
       const res = await fetch("/api/receiving-events/", {
@@ -341,6 +350,57 @@ if (typeof document !== "undefined") {
     }
   }
 
+  const failedEl = document.getElementById("failed");
+  const failedList = document.getElementById("failed-list");
+  const failedStatus = document.getElementById("failed-status");
+  let failedKey = "";
+
+  async function resend(id, button) {
+    button.disabled = true;
+    try {
+      const res = await fetch(`/api/demo/failed-webhooks/${id}/resend/`, { method: "POST" });
+      if (!res.ok) throw new Error(res.status);
+      const result = await res.json();
+      failedStatus.textContent = result.delivered ? "Delivered." : `Still not delivered. ${result.error}`;
+    } catch (err) {
+      failedStatus.textContent = "Could not resend. Check that the server is running, then try again.";
+    }
+    button.disabled = false;
+    await refreshFailed();
+    // Disabling the button dropped focus; put it back, or on the result if the row has gone.
+    (failedList.querySelector(`button[data-id="${id}"]`) ?? failedStatus).focus();
+    refreshLog();
+  }
+
+  async function refreshFailed() {
+    let items;
+    try {
+      items = await (await fetch("/api/demo/failed-webhooks/")).json();
+    } catch (err) {
+      return; // The log below already says when the server cannot be reached.
+    }
+    failedEl.hidden = items.length === 0;
+    const key = items.map((item) => `${item.id}:${item.attempts}`).join();
+    if (key === failedKey) return;
+    failedKey = key;
+    const focusedId = failedList.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+    failedList.replaceChildren(
+      ...items.map((item) => {
+        const li = element("li");
+        const button = element("button", "resend", "Resend");
+        button.type = "button";
+        button.dataset.id = item.id;
+        button.setAttribute("aria-label", `Resend ${failureText(item)}`);
+        button.addEventListener("click", () => resend(item.id, button));
+        li.append(element("span", "", failureText(item)), button);
+        return li;
+      }),
+    );
+    if (focusedId) failedList.querySelector(`button[data-id="${focusedId}"]`)?.focus();
+  }
+
   refreshLog();
+  refreshFailed();
   setInterval(refreshLog, 2000);
+  setInterval(refreshFailed, 2000);
 }
