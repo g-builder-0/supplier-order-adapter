@@ -96,7 +96,9 @@ class SupplierCertificationSerializer(serializers.ModelSerializer):
 class WebhookDeliveryLogSerializer(serializers.ModelSerializer):
     """Read-only representation of a logged webhook delivery, for the demo page's polling endpoint."""
 
+    supplier_name = serializers.CharField(source="supplier.name", read_only=True, default=None)
+
     class Meta:
         model = WebhookDeliveryLog
-        fields = ["id", "event_type", "payload", "signature_valid", "received_at"]
+        fields = ["id", "supplier_name", "event_type", "payload", "signature_valid", "received_at"]
         read_only_fields = fields

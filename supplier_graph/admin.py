@@ -12,7 +12,7 @@ from .models import (
 
 @admin.register(Supplier)
 class SupplierAdmin(admin.ModelAdmin):
-    list_display = ("name", "contact_email", "created_at")
+    list_display = ("name", "contact_email", "webhook_url", "created_at")
     search_fields = ("name",)
 
 

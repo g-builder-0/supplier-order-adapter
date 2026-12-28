@@ -30,9 +30,14 @@ from .models import (
     SupplierPart,
     WebhookDeliveryLog,
 )
-from .webhooks import dispatch_event, generate_signature
+from .webhooks import dispatch_event, generate_signature, supplier_secret
 
 SECRET = "test-secret"
+
+
+def expected_secret(supplier_id):
+    """The spec's formula, computed here independently of the code under test."""
+    return hmac.new(SECRET.encode(), f"supplier:{supplier_id}".encode(), hashlib.sha256).hexdigest()
 
 
 def make_order_line(quantity_ordered=10):
@@ -45,7 +50,6 @@ def make_order_line(quantity_ordered=10):
     )
 
 
-@override_settings(WEBHOOK_SUBSCRIBER_URL="")
 class ReceivingEventTests(APITestCase):
     url = "/api/receiving-events/"
 
@@ -118,7 +122,7 @@ class WebhookDispatchAfterCommitTests(TransactionTestCase):
         line = make_order_line(10)
         seen = {}
 
-        def fake_dispatch(event_type, data):
+        def fake_dispatch(event_type, data, **_):
             seen["event_type"] = event_type
             seen["in_atomic_block"] = connection.in_atomic_block
             seen["data"] = data
@@ -153,55 +157,120 @@ class SignatureTests(TestCase):
 
 
 class DispatchEventTests(TestCase):
-    @override_settings(WEBHOOK_SUBSCRIBER_URL="")
+    url = "http://subscriber.invalid/hook"
+
     def test_9_no_url_sends_nothing(self):
         with mock.patch("supplier_graph.webhooks.requests.post") as post:
-            dispatch_event("order_line.received", {"a": 1})
+            dispatch_event("order_line.received", {"a": 1}, url="", secret=SECRET)
         post.assert_not_called()
 
-    @override_settings(WEBHOOK_SUBSCRIBER_URL="http://subscriber.invalid/hook", WEBHOOK_SECRET=SECRET)
     def test_9_sends_signature_and_event_headers(self):
         with mock.patch("supplier_graph.webhooks.requests.post") as post:
-            dispatch_event("order_line.received", {"a": 1})
-        _, kwargs = post.call_args
+            dispatch_event("order_line.received", {"a": 1}, url=self.url, secret=SECRET)
+        args, kwargs = post.call_args
         body = {"event_type": "order_line.received", "data": {"a": 1}}
+        self.assertEqual(args[0], self.url)
         self.assertEqual(kwargs["json"], body)
         self.assertEqual(kwargs["headers"]["X-Webhook-Event"], "order_line.received")
         self.assertEqual(kwargs["headers"]["X-Webhook-Signature"], generate_signature(body, SECRET))
 
-    @override_settings(WEBHOOK_SUBSCRIBER_URL="http://subscriber.invalid/hook", WEBHOOK_SECRET=SECRET)
     def test_9_network_error_is_swallowed(self):
         with mock.patch(
             "supplier_graph.webhooks.requests.post", side_effect=requests.exceptions.ConnectionError("down")
         ):
-            dispatch_event("order_line.received", {"a": 1})  # must not raise
+            dispatch_event("order_line.received", {"a": 1}, url=self.url, secret=SECRET)  # must not raise
 
 
 @override_settings(WEBHOOK_SECRET=SECRET)
 class WebhookReceiverTests(APITestCase):
-    url = "/api/demo/webhook-receiver/"
+    body = {"event_type": "order_line.received", "data": {"a": 1}}
 
-    def test_10_valid_signature_is_valid_and_logged(self):
-        body = {"event_type": "order_line.received", "data": {"a": 1}}
-        response = self.client.post(
-            self.url, body, format="json", HTTP_X_WEBHOOK_SIGNATURE=generate_signature(body, SECRET)
+    def setUp(self):
+        self.supplier = Supplier.objects.create(name="Receiver Co")
+        self.other = Supplier.objects.create(name="Other Co")
+
+    def deliver(self, body, signed_by, to=None):
+        return self.client.post(
+            f"/api/demo/webhook-receiver/{to or self.supplier.pk}/",
+            body,
+            format="json",
+            HTTP_X_WEBHOOK_SIGNATURE=generate_signature(self.body, expected_secret(signed_by.pk)),
         )
+
+    def test_10_valid_signature_is_valid_and_logged_for_the_supplier(self):
+        response = self.deliver(self.body, self.supplier)
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.data["signature_valid"])
-        self.assertTrue(WebhookDeliveryLog.objects.get().signature_valid)
+        entry = WebhookDeliveryLog.objects.get()
+        self.assertEqual((entry.signature_valid, entry.supplier), (True, self.supplier))
 
     def test_10_tampered_body_is_invalid_and_logged(self):
-        body = {"event_type": "order_line.received", "data": {"a": 1}}
-        signature = generate_signature(body, SECRET)
         tampered = {"event_type": "order_line.received", "data": {"a": 2}}
-        response = self.client.post(self.url, tampered, format="json", HTTP_X_WEBHOOK_SIGNATURE=signature)
+        response = self.deliver(tampered, self.supplier)
         self.assertFalse(response.data["signature_valid"])
         self.assertFalse(WebhookDeliveryLog.objects.get().signature_valid)
 
-    def test_10_log_endpoint_lists_deliveries(self):
+    def test_10_another_suppliers_signature_is_invalid(self):
+        self.assertFalse(self.deliver(self.body, self.other).data["signature_valid"])
+
+    def test_10_unknown_supplier_is_404(self):
+        self.assertEqual(self.deliver(self.body, self.supplier, to=99999).status_code, 404)
+        self.assertEqual(WebhookDeliveryLog.objects.count(), 0)
+
+    def test_10_log_endpoint_names_the_supplier(self):
         WebhookDeliveryLog.objects.create(event_type="x", payload={}, signature_valid=True)
-        response = self.client.get("/api/demo/webhook-log/")
-        self.assertEqual(len(response.data), 1)
+        WebhookDeliveryLog.objects.create(
+            event_type="y", payload={}, signature_valid=True, supplier=self.supplier
+        )
+        with self.assertNumQueries(1):
+            response = self.client.get("/api/demo/webhook-log/")
+        names = {d["event_type"]: d["supplier_name"] for d in response.data}
+        self.assertEqual(names, {"x": None, "y": "Receiver Co"})
+
+
+@override_settings(WEBHOOK_SECRET=SECRET)
+class SupplierWebhookTests(TransactionTestCase):
+    """Spec: docs/slices/supplier_webhooks_spec.md."""
+
+    def receive(self, line):
+        with mock.patch("supplier_graph.webhooks.requests.post") as post:
+            response = self.client.post(
+                "/api/receiving-events/",
+                {"order_line": line.pk, "quantity": 4, "condition": "good"},
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 201)
+        return post
+
+    def test_1_goes_only_to_the_orders_supplier(self):
+        line = make_order_line_unique(10)
+        other = make_order_line_unique(10)
+        for row, url in ((line, "http://a.invalid/hook"), (other, "http://b.invalid/hook")):
+            row.purchase_order.supplier.webhook_url = url
+            row.purchase_order.supplier.save()
+        post = self.receive(line)
+        post.assert_called_once()
+        args, kwargs = post.call_args
+        self.assertEqual(args[0], "http://a.invalid/hook")
+        secret = expected_secret(line.purchase_order.supplier_id)
+        self.assertEqual(kwargs["headers"]["X-Webhook-Signature"], generate_signature(kwargs["json"], secret))
+
+    def test_2_no_url_sends_nothing_but_records(self):
+        post = self.receive(make_order_line(10))
+        post.assert_not_called()
+        self.assertEqual(ReceivingEvent.objects.count(), 1)
+
+    def test_3_each_supplier_has_its_own_secret(self):
+        self.assertEqual(supplier_secret(1), expected_secret(1))
+        self.assertNotEqual(supplier_secret(1), supplier_secret(2))
+
+    def test_7_seed_sets_each_url_without_overwriting(self):
+        Supplier.objects.create(name="Titan Alloys", webhook_url="http://real.invalid/hook")
+        call_command("seed_demo_data", stdout=StringIO())
+        for supplier in Supplier.objects.all():
+            own = f"http://127.0.0.1:8000/api/demo/webhook-receiver/{supplier.pk}/"
+            expected = "http://real.invalid/hook" if supplier.name == "Titan Alloys" else own
+            self.assertEqual(supplier.webhook_url, expected)
 
 
 class KnowledgeGraphTests(APITestCase):
@@ -289,7 +358,6 @@ class SupplierNoteTests(TransactionTestCase):
         self.assertEqual(data["supplier_note"], "")
 
 
-@override_settings(WEBHOOK_SUBSCRIBER_URL="")
 class GoodUnitsOnlyTests(APITestCase):
     """Spec: docs/slices/good_units_spec.md."""
 

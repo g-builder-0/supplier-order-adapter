@@ -5,6 +5,8 @@ class Supplier(models.Model):
     """A company that can provide parts against purchase orders."""
     name = models.CharField(max_length=200)
     contact_email = models.EmailField(blank=True)
+    # Where this supplier's order_line.* events are sent; blank sends nothing.
+    webhook_url = models.URLField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -99,8 +101,7 @@ class OrderLine(models.Model):
 class WebhookDeliveryLog(models.Model):
     """
     Phase 6 demo-only record of a webhook delivery. Not a real delivery
-    audit trail (no retry tracking, no per-subscriber scoping -- that's
-    the Phase 4-alternative scope that wasn't built) -- this exists purely
+    audit trail (no retry tracking) -- this exists purely
     so the demo page has something to poll and display as "the webhook
     log," proving end to end that dispatch_event's outbound POST actually
     arrived and carried a signature this same service can independently
@@ -108,6 +109,8 @@ class WebhookDeliveryLog(models.Model):
     external subscriber receiving its own service's webhook.
     """
 
+    # Which supplier's stand-in receiver got it; empty for rows from before D-031.
+    supplier = models.ForeignKey(Supplier, null=True, blank=True, on_delete=models.SET_NULL)
     event_type = models.CharField(max_length=100)
     payload = models.JSONField()
     signature_valid = models.BooleanField()

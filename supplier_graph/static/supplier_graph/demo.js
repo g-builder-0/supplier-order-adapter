@@ -57,6 +57,10 @@ function deliveryHeadline(payload) {
   return `${data.purchase_order} · ${data.sku}: ${data.quantity_received} of ${data.quantity_ordered} received (delivery: ${data.condition})`;
 }
 
+function recipient(delivery) {
+  return delivery.supplier_name ? `To ${delivery.supplier_name}` : "";
+}
+
 function conditionHint(condition) {
   return condition === "good" ? "Counts towards the order." : "Does not count towards the order, and flags the line.";
 }
@@ -71,6 +75,7 @@ if (typeof module !== "undefined") {
     countByStatus,
     deliveryHeadline,
     conditionHint,
+    recipient,
   };
 }
 
@@ -231,7 +236,7 @@ if (typeof document !== "undefined") {
     if (deliveries.length === 0) {
       renderedKey = "";
       logEl.replaceChildren(
-        element("li", "empty", "No deliveries yet. Set WEBHOOK_SUBSCRIBER_URL in .env to this server's own /api/demo/webhook-receiver/ endpoint."),
+        element("li", "empty", 'No deliveries yet. Run "python manage.py seed_demo_data" if the suppliers have no webhook URL.'),
       );
       return;
     }
@@ -263,6 +268,8 @@ if (typeof document !== "undefined") {
         );
         head.append(element("span", "log-time", new Date(delivery.received_at).toLocaleString()));
         li.append(head);
+        const to = recipient(delivery);
+        if (to) li.append(element("p", "log-headline", to));
         const headline = deliveryHeadline(delivery.payload);
         if (headline) li.append(element("p", "log-headline", headline));
         const note = delivery.payload?.data?.supplier_note;

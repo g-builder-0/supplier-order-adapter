@@ -3,12 +3,9 @@ Webhook dispatcher: signs an outbound event payload with HMAC-SHA256 and
 POSTs it to a subscriber, so the subscriber can verify the delivery
 actually came from this service and wasn't altered in transit.
 
-Deliberately minimal for now: one hardcoded subscriber URL
-(WEBHOOK_SUBSCRIBER_URL in settings), no subscriber-registration model,
-no delivery-audit table, no retry logic. The thing worth proving at this
-stage is that the signature and payload shape are correct and
-independently verifiable by a receiver -- not the registration UX,
-which is a later addition.
+Each supplier has its own URL (Supplier.webhook_url) and its own secret
+(supplier_secret). There is no registration page, delivery audit or retry
+logic.
 """
 
 import hashlib
@@ -38,9 +35,19 @@ def generate_signature(payload: dict, secret: str) -> str:
     return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
-def dispatch_event(event_type: str, data: dict) -> None:
+def supplier_secret(supplier_id: int) -> str:
     """
-    Sign and POST one event to the hardcoded subscriber URL.
+    The secret shared with one supplier, derived from WEBHOOK_SECRET so that
+    no per-supplier secret is stored. One supplier's secret reveals neither
+    WEBHOOK_SECRET nor another supplier's.
+    """
+    message = f"supplier:{supplier_id}".encode("utf-8")
+    return hmac.new(settings.WEBHOOK_SECRET.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+
+def dispatch_event(event_type: str, data: dict, *, url: str, secret: str) -> None:
+    """
+    Sign one event with the supplier's secret and POST it to their URL.
 
     Call this AFTER the triggering transaction.atomic() block has
     committed, not from inside it — this makes a real network request,
@@ -48,20 +55,19 @@ def dispatch_event(event_type: str, data: dict) -> None:
     HTTP call ties a lock's lifetime to a dependency this process
     doesn't control.
 
-    If WEBHOOK_SUBSCRIBER_URL isn't configured, logs and returns rather
-    than raising — a missing subscriber shouldn't break the receiving
-    flow that triggered this event.
+    If the supplier has no URL, logs and returns rather than raising — it
+    shouldn't break the receiving flow that triggered this event.
     """
-    if not settings.WEBHOOK_SUBSCRIBER_URL:
-        logger.info("WEBHOOK_SUBSCRIBER_URL not configured; skipping %s", event_type)
+    if not url:
+        logger.info("supplier has no webhook URL; skipping %s", event_type)
         return
 
     body = {"event_type": event_type, "data": data}
-    signature = generate_signature(body, settings.WEBHOOK_SECRET)
+    signature = generate_signature(body, secret)
 
     try:
         response = requests.post(
-            settings.WEBHOOK_SUBSCRIBER_URL,
+            url,
             json=body,
             headers={
                 "Content-Type": "application/json",
@@ -72,7 +78,7 @@ def dispatch_event(event_type: str, data: dict) -> None:
         )
         logger.info(
             "webhook %s -> %s (%s)",
-            event_type, settings.WEBHOOK_SUBSCRIBER_URL, response.status_code,
+            event_type, url, response.status_code,
         )
     except requests.exceptions.RequestException as exc:
-        logger.warning("webhook %s delivery to %s failed: %s", event_type, settings.WEBHOOK_SUBSCRIBER_URL, exc)
+        logger.warning("webhook %s delivery to %s failed: %s", event_type, url, exc)

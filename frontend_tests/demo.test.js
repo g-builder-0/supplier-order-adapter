@@ -107,3 +107,9 @@ test("ui 4. no headline without a purchase order or a part number", () => {
   assert.strictEqual(ui.deliveryHeadline({ data: { sku: "SKU-1" } }), "");
   assert.strictEqual(ui.deliveryHeadline({ data: { purchase_order: "PO-1" } }), "");
 });
+
+// Per-supplier webhooks (spec: docs/slices/supplier_webhooks_spec.md).
+test("supplier 6. a delivery says which supplier it went to", () => {
+  assert.strictEqual(ui.recipient({ supplier_name: "Titan Alloys" }), "To Titan Alloys");
+  assert.strictEqual(ui.recipient({ supplier_name: null }), "");
+});

@@ -12,7 +12,7 @@ from .serializers import (
     ReceivingEventSerializer,
     SupplierCertificationSerializer,
 )
-from .webhooks import dispatch_event
+from .webhooks import dispatch_event, supplier_secret
 
 # Phase 3: which order_line.* webhook event (if any) a given OrderLine.Status
 # maps to. PENDING has no event -- nothing has happened yet from a
@@ -40,7 +40,8 @@ class ReceivingEventCreateView(APIView):
         serializer.is_valid(raise_exception=True)
 
         order_line = get_object_or_404(
-            OrderLine, pk=serializer.validated_data["order_line"].pk
+            OrderLine.objects.select_related("purchase_order__supplier", "supplier_part__part"),
+            pk=serializer.validated_data["order_line"].pk,
         )
 
         with transaction.atomic():
@@ -96,6 +97,8 @@ class ReceivingEventCreateView(APIView):
         if event_type is None:
             return
 
+        # Only the supplier who holds this order is told about it (D-031).
+        supplier = order_line.purchase_order.supplier
         dispatch_event(
             event_type,
             {
@@ -109,6 +112,8 @@ class ReceivingEventCreateView(APIView):
                 "condition": event.condition,
                 "supplier_note": event.supplier_note,
             },
+            url=supplier.webhook_url,
+            secret=supplier_secret(supplier.pk),
         )
 
 

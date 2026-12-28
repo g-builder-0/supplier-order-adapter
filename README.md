@@ -36,8 +36,7 @@ cp .env.example .env
 | `DJANGO_SECRET_KEY` | Django's secret key. Generate one, don't reuse the example. |
 | `DJANGO_DEBUG` | `True` for local/demo use. |
 | `DJANGO_ALLOWED_HOSTS` | Comma-separated hosts, e.g. `localhost,127.0.0.1`. |
-| `WEBHOOK_SECRET` | Shared secret used to HMAC-sign outgoing webhook payloads. |
-| `WEBHOOK_SUBSCRIBER_URL` | Where receiving-event webhooks get POSTed. For the demo UI, point this at this same server's own webhook receiver: `http://127.0.0.1:8000/api/demo/webhook-receiver/`. |
+| `WEBHOOK_SECRET` | Master key for signing webhooks. Each supplier's own secret is derived from it: HMAC-SHA256 of `supplier:<id>`. |
 
 ### Database and seed data
 
@@ -73,7 +72,7 @@ python manage.py makemigrations --check --dry-run
 | `GET /api/parts/<sku>/suppliers/` | Every supplier for a given part, with lead time, certification level, and price — "who else could supply this." |
 | `GET /api/suppliers/<pk>/certifications/` | Every part a given supplier is certified/able to provide. |
 | `GET /api/demo/webhook-log/` | Last 20 webhook deliveries received (demo-only; backs the `/demo/` page's live log). |
-| `POST /api/demo/webhook-receiver/` | Demo-only webhook subscriber endpoint — verifies the HMAC signature and logs the delivery. |
+| `POST /api/demo/webhook-receiver/<supplier id>/` | Demo-only stand-in for one supplier's system — verifies the HMAC signature and logs the delivery. |
 
 ## How this was built
 
@@ -83,13 +82,13 @@ Each phase was built, then traced end-to-end with [Hunter](https://github.com/io
 
 - `db.sqlite3` and `.env` are gitignored — nothing sensitive is in this repo.
 - No authentication is enforced (`AllowAny` throughout) — this is a working prototype, not a hardened production surface.
-- The webhook subscriber used in the demo is this same app's own `/api/demo/webhook-receiver/` endpoint, standing in for a real external subscriber — the signing/dispatch/verification logic itself is the same code that would run against any real subscriber URL.
+- Every supplier system in the demo is simulated: it is this same app's `/api/demo/webhook-receiver/<supplier id>/`. The signing, sending and verification code is what would run against a real supplier's URL. `seed_demo_data` sets these URLs for port 8000 (change with `--base-url`); a supplier without a URL is sent nothing.
 
 ## Known limitations
 
 - Demo data (suppliers, parts, prices, purchase orders) is invented by `seed_demo_data`; no real supplier or service is involved.
 - The demo page's DOM wiring (`demo.js`) is not run by any automated browser test; its pure helpers are unit-tested with Node, the page's colours and markup are checked from the rendered HTML and static files, and the wiring was checked by hand in a browser.
 - Only good units count as received. A damaged or mismatched delivery marks the line `flagged` until a later good delivery sets it to `partial` or `received`; returns, replacements and credits are not tracked. Lines recorded before this rule are not recalculated.
-- There is one webhook destination (`WEBHOOK_SUBSCRIBER_URL`) and one signing secret for all suppliers. Pointed at a real supplier's system, it would also send them other suppliers' orders and notes; real use needs an address and secret per supplier. A failed delivery is not retried.
+- Failed webhook deliveries are not retried or recorded. One supplier's secret cannot be changed on its own (changing `WEBHOOK_SECRET` changes all of them), and there is no page or command to hand a supplier their secret.
 - `seed_demo_data` prints a `→` character and fails if the console encoding cannot show it (for example output piped on Windows). It works in a normal PowerShell window.
 - Webhook delivery has no retries, subscriber registration or audit trail beyond the demo log.

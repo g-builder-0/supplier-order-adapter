@@ -122,9 +122,17 @@ class Command(BaseCommand):
         "Safe to re-run -- existing rows are updated in place, not duplicated."
     )
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--base-url",
+            default="http://127.0.0.1:8000",
+            help="Where this app runs; each seeded supplier's stand-in webhook receiver is under it.",
+        )
+
     @transaction.atomic
     def handle(self, *args, **options):
         suppliers = self._seed_suppliers()
+        self._set_webhook_urls(suppliers, options["base_url"].rstrip("/"))
         parts = self._seed_parts()
         self._seed_supplier_parts(suppliers, parts)
         self._seed_purchase_orders(suppliers, parts)
@@ -143,6 +151,13 @@ class Command(BaseCommand):
             suppliers[data["name"]] = supplier
             self.stdout.write(f"  {'created' if created else 'exists'}: supplier {supplier.name}")
         return suppliers
+
+    def _set_webhook_urls(self, suppliers, base_url):
+        # Simulated: each "supplier system" is an endpoint in this app. A URL already set is kept.
+        for supplier in suppliers.values():
+            if not supplier.webhook_url:
+                supplier.webhook_url = f"{base_url}/api/demo/webhook-receiver/{supplier.pk}/"
+                supplier.save(update_fields=["webhook_url"])
 
     def _seed_parts(self):
         parts = {}

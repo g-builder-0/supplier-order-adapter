@@ -41,7 +41,6 @@ ALLOWED_HOSTS = [h for h in os.environ.get('DJANGO_ALLOWED_HOSTS', '').split(','
 # hardcoded subscriber URL for now; subscriber registration is deferred.
 # Loaded from .env (gitignored) via python-dotenv; see .env.example.
 WEBHOOK_SECRET = os.environ.get('WEBHOOK_SECRET', 'dev-webhook-secret-change-me')
-WEBHOOK_SUBSCRIBER_URL = os.environ.get('WEBHOOK_SUBSCRIBER_URL', '')
 
 
 # Application definition

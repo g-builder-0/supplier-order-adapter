@@ -1,6 +1,6 @@
 # CLAUDE.md: supplier-order-adapter
 
-A Django REST Framework service (Python, Django 6.1, SQLite) that keeps a supplier graph, order-line receiving status and a signed webhook feed consistent. Simulated or illustrative, and not to be mistaken for real: all seed data (`seed_demo_data`: suppliers, parts, prices, purchase orders), and the webhook "subscriber", which is this app's own `/api/demo/webhook-receiver/` standing in for an external system. Say so in the code and README wherever it could be mistaken.
+A Django REST Framework service (Python, Django 6.1, SQLite) that keeps a supplier graph, order-line receiving status and a signed webhook feed consistent. Simulated or illustrative, and not to be mistaken for real: all seed data (`seed_demo_data`: suppliers, parts, prices, purchase orders), and the webhook "subscriber", which is this app's own `/api/demo/webhook-receiver/<supplier id>/` standing in for each supplier's system. Say so in the code and README wherever it could be mistaken.
 
 The numbered sections are Graham's universal rules for agentic projects. The project's own rules (commands, domain rules, conventions) are in the "Project-specific rules" section at the end and add to them; they do not replace them unless they say so explicitly.
 
@@ -121,7 +121,7 @@ Commands are at the top of this file.
 ### Domain rules
 - A receiving event is recorded and the order line's received quantity and status (`pending`, `partial`, `received`, `flagged`) are recomputed inside one database transaction. Only good units count as received; a damaged or mismatched delivery flags the line (D-024).
 - The signed `order_line.*` webhook is sent after that transaction commits, never inside it, so a slow or down subscriber cannot hold a lock open.
-- Outgoing webhooks are signed with HMAC-SHA256 using `WEBHOOK_SECRET`. Secrets come from `.env` (gitignored); never commit `.env` or `db.sqlite3`.
+- Each supplier's webhooks go only to that supplier's `webhook_url`, signed with HMAC-SHA256 using a per-supplier secret derived from `WEBHOOK_SECRET` (D-031, D-032). Secrets come from `.env` (gitignored); never commit `.env` or `db.sqlite3`.
 - Supplier and part lookups use `select_related`/`prefetch_related`; avoid N+1 queries.
 - Unit prices are `Decimal` (`DecimalField`), never float.
 - Demo endpoints (`/api/demo/...`, `/demo/`) are demo-only and labelled as such.

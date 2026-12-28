@@ -9,15 +9,15 @@ an external subscriber receiving its own webhook.
 import hmac
 from collections import Counter
 
-from django.conf import settings
+from django.shortcuts import get_object_or_404
 from django.views.generic import TemplateView
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import OrderLine, WebhookDeliveryLog
+from .models import OrderLine, Supplier, WebhookDeliveryLog
 from .serializers import WebhookDeliveryLogSerializer
-from .webhooks import generate_signature
+from .webhooks import generate_signature, supplier_secret
 
 # How many recent deliveries the demo page's log panel shows.
 WEBHOOK_LOG_DISPLAY_LIMIT = 20
@@ -25,12 +25,11 @@ WEBHOOK_LOG_DISPLAY_LIMIT = 20
 
 class WebhookReceiverView(APIView):
     """
-    POST /api/demo/webhook-receiver/
+    POST /api/demo/webhook-receiver/<supplier_id>/
 
-    Stands in for an external webhook subscriber. WEBHOOK_SUBSCRIBER_URL
-    (see .env) points at this same endpoint, so when the demo page submits
-    a receiving event, webhooks.dispatch_event's outbound POST lands here
-    -- this service receiving a webhook it sent to itself.
+    Stands in for one supplier's system (no real supplier is contacted). The
+    seed command points each seeded supplier's webhook_url here, so
+    webhooks.dispatch_event's outbound POST lands on this same service.
 
     Independently recomputes the HMAC signature exactly the way a real
     subscriber would (generate_signature over the parsed body, compared
@@ -40,13 +39,15 @@ class WebhookReceiverView(APIView):
     code, and the result (valid or not) is what gets logged and shown.
     """
 
-    def post(self, request):
+    def post(self, request, supplier_id):
+        supplier = get_object_or_404(Supplier, pk=supplier_id)
         body = request.data
-        expected_signature = generate_signature(body, settings.WEBHOOK_SECRET)
+        expected_signature = generate_signature(body, supplier_secret(supplier.pk))
         received_signature = request.headers.get("X-Webhook-Signature", "")
         signature_valid = hmac.compare_digest(expected_signature, received_signature)
 
         WebhookDeliveryLog.objects.create(
+            supplier=supplier,
             event_type=body.get("event_type", request.headers.get("X-Webhook-Event", "unknown")),
             payload=body,
             signature_valid=signature_valid,
@@ -66,7 +67,7 @@ class WebhookLogView(APIView):
     """
 
     def get(self, request):
-        deliveries = WebhookDeliveryLog.objects.all()[:WEBHOOK_LOG_DISPLAY_LIMIT]
+        deliveries = WebhookDeliveryLog.objects.select_related("supplier")[:WEBHOOK_LOG_DISPLAY_LIMIT]
         return Response(WebhookDeliveryLogSerializer(deliveries, many=True).data)
 
 
