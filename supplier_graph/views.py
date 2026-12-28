@@ -43,6 +43,10 @@ class ReceivingEventCreateView(APIView):
     than implicit in a receiver function elsewhere.
     """
 
+    # No login is needed here. Reading the session anyway made a logged-in
+    # admin's request from the desk fail the CSRF check (D-042).
+    authentication_classes = []
+
     def post(self, request):
         serializer = ReceivingEventCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

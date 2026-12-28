@@ -15,9 +15,10 @@ from io import StringIO
 from unittest import mock
 
 import requests
+from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase, TransactionTestCase, override_settings
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from rest_framework.test import APITestCase
 
 from .models import (
@@ -601,3 +602,18 @@ class WebhookRetryTests(TransactionTestCase):
         self.assertEqual(post.call_count, 2)
         self.assertEqual(out.getvalue().strip(), "Resent 2: 2 delivered, 0 still not delivered.")
         self.assertEqual(OutboundWebhook.objects.exclude(status="delivered").count(), 0)
+
+
+class AdminSessionTests(TestCase):
+    """Spec: docs/slices/admin_session_spec.md."""
+
+    def test_1_logged_in_admin_can_record_a_delivery(self):
+        line = make_order_line(10)
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(User.objects.create_superuser("test-admin"))
+        response = client.post(
+            "/api/receiving-events/",
+            {"order_line": line.pk, "quantity": 4, "condition": "good"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
