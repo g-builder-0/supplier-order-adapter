@@ -9,9 +9,12 @@ an external subscriber receiving its own webhook.
 import hmac
 from collections import Counter
 
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.shortcuts import get_object_or_404
 from django.views.generic import TemplateView
 from rest_framework import status
+from rest_framework.authentication import SessionAuthentication
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -24,6 +27,14 @@ from .models import (
 )
 from .serializers import WebhookDeliveryLogSerializer
 from .webhooks import generate_signature, send_outbound, supplier_secret
+
+
+class DeskAPIView(APIView):
+    """Base for what only the signed-in desk may use (D-054, D-055)."""
+
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAuthenticated]
+
 
 # How many recent deliveries the demo page's log panel shows.
 WEBHOOK_LOG_DISPLAY_LIMIT = 20
@@ -62,7 +73,7 @@ class WebhookReceiverView(APIView):
         return Response({"received": True, "signature_valid": signature_valid}, status=status.HTTP_200_OK)
 
 
-class WebhookLogView(APIView):
+class WebhookLogView(DeskAPIView):
     """
     GET /api/demo/webhook-log/
 
@@ -77,7 +88,7 @@ class WebhookLogView(APIView):
         return Response(WebhookDeliveryLogSerializer(deliveries, many=True).data)
 
 
-class FailedWebhookView(APIView):
+class FailedWebhookView(DeskAPIView):
     """
     GET /api/demo/failed-webhooks/
 
@@ -103,12 +114,8 @@ class FailedWebhookView(APIView):
         )
 
 
-class ResendWebhookView(APIView):
+class ResendWebhookView(DeskAPIView):
     """POST /api/demo/failed-webhooks/<pk>/resend/ -- one retry of one webhook."""
-
-    # Like the rest of the demo there is no login; without this an admin session
-    # in the same browser would make the page's request fail the CSRF check.
-    authentication_classes = []
 
     def post(self, request, pk):
         records = OutboundWebhook.objects.exclude(status=OutboundWebhook.Status.DELIVERED).select_related("supplier")
@@ -118,7 +125,7 @@ class ResendWebhookView(APIView):
         return Response({"delivered": not error, "error": error})
 
 
-class DemoPageView(TemplateView):
+class DemoPageView(LoginRequiredMixin, TemplateView):
     """
     GET /demo/
 

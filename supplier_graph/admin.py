@@ -50,7 +50,7 @@ class OrderLineAdmin(admin.ModelAdmin):
 
 @admin.register(ReceivingEvent)
 class ReceivingEventAdmin(admin.ModelAdmin):
-    list_display = ("order_line", "quantity", "condition", "received_at")
+    list_display = ("order_line", "quantity", "condition", "received_by", "received_at")
     list_filter = ("condition",)
     readonly_fields = [f.name for f in ReceivingEvent._meta.fields]
 

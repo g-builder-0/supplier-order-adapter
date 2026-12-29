@@ -1,0 +1,28 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in — Receiving desk</title>
+<link rel="stylesheet" href="{% static 'supplier_graph/demo.css' %}">
+</head>
+<body>
+<main class="login card">
+  <h1>Receiving desk</h1>
+  <p class="hint">Sign in to record deliveries. Your name is saved with each one.</p>
+  {% if form.errors %}<p class="message msg-error" role="alert">That user name and password do not match. Check them and try again.</p>{% endif %}
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ next }}">
+    <label class="field">User name
+      <input type="text" name="username" autocomplete="username" autocapitalize="none" required autofocus>
+    </label>
+    <label class="field">Password
+      <input type="password" name="password" autocomplete="current-password" required>
+    </label>
+    <button type="submit" class="primary">Sign in</button>
+  </form>
+  <p class="hint">No account? Ask whoever looks after this system to make one.</p>
+</main>
+</body>
+</html>

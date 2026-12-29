@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -180,6 +181,10 @@ class ReceivingEvent(models.Model):
     condition = models.CharField(max_length=20, choices=Condition.choices, default=Condition.GOOD)
     supplier_note = models.CharField(max_length=500, blank=True)
     received_at = models.DateTimeField(auto_now_add=True)
+    # Who recorded it; empty for deliveries from before logins (D-056).
+    received_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="receiving_events"
+    )
 
     def __str__(self):
         return f"{self.quantity} received on {self.order_line} ({self.condition})"

@@ -10,6 +10,13 @@
 
 <header class="hero">
   <div class="wrap">
+    <div class="who">
+      <span>Signed in as <strong>{{ user.get_username }}</strong></span>
+      <form method="post" action="{% url 'logout' %}">
+        {% csrf_token %}
+        <button type="submit">Sign out</button>
+      </form>
+    </div>
     <h1>Receiving desk</h1>
     <p class="lede">Submit a receiving event against an order line, then watch its status update and the webhook delivery appear in the log below. All suppliers, parts and orders shown are invented demo data.</p>
   </div>

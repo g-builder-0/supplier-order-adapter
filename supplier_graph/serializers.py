@@ -33,9 +33,11 @@ class OrderLineStatusSerializer(serializers.ModelSerializer):
 class ReceivingEventSerializer(serializers.ModelSerializer):
     """Read-only representation of a persisted ReceivingEvent, for the response body."""
 
+    received_by = serializers.SlugRelatedField(slug_field="username", read_only=True)
+
     class Meta:
         model = ReceivingEvent
-        fields = ["id", "order_line", "quantity", "condition", "supplier_note", "received_at"]
+        fields = ["id", "order_line", "quantity", "condition", "supplier_note", "received_at", "received_by"]
         read_only_fields = fields
 
 

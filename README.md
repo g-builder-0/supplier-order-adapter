@@ -47,13 +47,21 @@ python manage.py seed_demo_data
 
 `seed_demo_data` is idempotent (`get_or_create`/`update_or_create` throughout) — running it more than once won't create duplicates. It creates 5 suppliers, 10 parts, 21 supplier↔part coverage rows (with varying lead time, certification level, and unit price), and 3 purchase orders with order lines.
 
+### Make an account
+
+Recording deliveries needs a sign-in. Create your own account (there is no seeded one); further accounts can be added at `/admin/`.
+
+```bash
+python manage.py createsuperuser
+```
+
 ### Run it
 
 ```bash
 python manage.py runserver
 ```
 
-Then open **http://127.0.0.1:8000/demo/** in a browser — this is the easiest way to see the whole system end to end in one place: submit a receiving event, watch the order line's status update, and watch the webhook delivery log (polled every 2 seconds) confirm the signed webhook arrived and verified.
+Then open **http://127.0.0.1:8000/demo/** in a browser and sign in — this is the easiest way to see the whole system end to end in one place: submit a receiving event, watch the order line's status update, and watch the webhook delivery log (polled every 2 seconds) confirm the signed webhook arrived and verified.
 
 ## Tests and lint
 
@@ -68,12 +76,12 @@ python manage.py makemigrations --check --dry-run
 
 | Method & path | What it does |
 |---|---|
-| `POST /api/receiving-events/` | Record a receiving event against an order line; recomputes that line's status and dispatches a signed webhook. |
+| `POST /api/receiving-events/` | Signed in, with CSRF token. Record a receiving event against an order line, saved with your account; recomputes that line's status and dispatches a signed webhook. |
 | `GET /api/parts/<sku>/suppliers/` | Every supplier for a given part, with lead time, certification level, and price — "who else could supply this." |
 | `GET /api/suppliers/<pk>/certifications/` | Every part a given supplier is certified/able to provide. |
-| `GET /api/demo/failed-webhooks/` | Webhooks not yet delivered (demo-only). |
-| `POST /api/demo/failed-webhooks/<id>/resend/` | Retry one of them (demo-only, no login). |
-| `GET /api/demo/webhook-log/` | Last 20 webhook deliveries received (demo-only; backs the `/demo/` page's live log). |
+| `GET /api/demo/failed-webhooks/` | Webhooks not yet delivered (demo-only, signed in). |
+| `POST /api/demo/failed-webhooks/<id>/resend/` | Retry one of them (demo-only, signed in). |
+| `GET /api/demo/webhook-log/` | Last 20 webhook deliveries received (demo-only, signed in; backs the `/demo/` page's live log). |
 | `POST /api/demo/webhook-receiver/<supplier id>/` | Demo-only stand-in for one supplier's system — verifies the HMAC signature and logs the delivery. |
 
 ## How this was built
@@ -83,7 +91,7 @@ Each phase was built, then traced end-to-end with [Hunter](https://github.com/io
 ## Notes for a judge or reviewer
 
 - `db.sqlite3` and `.env` are gitignored — nothing sensitive is in this repo.
-- No authentication is enforced (`AllowAny` throughout) — this is a working prototype, not a hardened production surface.
+- The desk and recording deliveries need a sign-in; the two supplier read APIs and the stand-in webhook receiver are open. This is a working prototype, not a hardened production surface.
 - Every supplier system in the demo is simulated: it is this same app's `/api/demo/webhook-receiver/<supplier id>/`. The signing, sending and verification code is what would run against a real supplier's URL. `seed_demo_data` sets these URLs for port 8000 (change with `--base-url`); a supplier without a URL is sent nothing.
 
 ## Known limitations
@@ -97,3 +105,4 @@ Each phase was built, then traced end-to-end with [Hunter](https://github.com/io
 - One supplier's secret cannot be changed on its own (changing `WEBHOOK_SECRET` changes all of them), and there is no page or command to hand a supplier their secret.
 - `seed_demo_data` prints a `→` character and fails if the console encoding cannot show it (for example output piped on Windows). It works in a normal PowerShell window.
 - There is no webhook subscriber registration.
+- Any account can record deliveries (no roles), there is no password reset or limit on sign-in attempts, and the supplier read APIs, which include prices and contact emails, need no login. Deliveries from before logins have no name, and the trace scripts in `tracing/` predate them.

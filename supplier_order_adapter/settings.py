@@ -143,3 +143,10 @@ MAILERS = {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
     },
 }
+
+# Sign-in for the receiving desk. Warehouse computers are shared, so a sign-in
+# lasts one long shift, not Django's two weeks (D-058).
+LOGIN_URL = 'login'
+LOGIN_REDIRECT_URL = 'demo-page'
+LOGOUT_REDIRECT_URL = 'login'
+SESSION_COOKIE_AGE = 12 * 60 * 60

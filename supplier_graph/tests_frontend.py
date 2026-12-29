@@ -15,6 +15,7 @@ from django.contrib.staticfiles import finders
 from django.test import TestCase
 
 from .models import OrderLine, Part, PurchaseOrder, Supplier, SupplierPart
+from .tests import SignedIn
 
 # WCAG 2.x AA, normal text.
 AA_MIN_RATIO = 4.5
@@ -43,7 +44,7 @@ def read_static(name):
     return Path(path).read_text(encoding="utf-8")
 
 
-class DemoPageTests(TestCase):
+class DemoPageTests(SignedIn, TestCase):
     @classmethod
     def setUpTestData(cls):
         supplier = Supplier.objects.create(name="Test Supplier")
@@ -61,6 +62,7 @@ class DemoPageTests(TestCase):
         }
 
     def setUp(self):
+        super().setUp()
         self.html = self.client.get("/demo/").content.decode()
         self.css = read_static("supplier_graph/demo.css")
         self.js = read_static("supplier_graph/demo.js")
@@ -120,7 +122,7 @@ class DemoPageTests(TestCase):
             self.assertEqual(row.group(1), str(OrderLine.Status(status).label))
 
 
-class SupplierNoteFieldTests(TestCase):
+class SupplierNoteFieldTests(SignedIn, TestCase):
     """Case 4 of docs/slices/supplier_note_spec.md."""
 
     def test_4_form_and_script_use_supplier_note(self):
@@ -131,7 +133,7 @@ class SupplierNoteFieldTests(TestCase):
         self.assertIn("supplier_note: form.supplier_note.value", script)
 
 
-class RedesignTests(TestCase):
+class RedesignTests(SignedIn, TestCase):
     """Cases 6-8 of docs/slices/ui_redesign_spec.md."""
 
     @classmethod
@@ -150,6 +152,7 @@ class RedesignTests(TestCase):
             )
 
     def setUp(self):
+        super().setUp()
         self.html = self.client.get("/demo/").content.decode()
 
     def test_6_counts_progress_and_receive_buttons(self):
@@ -176,7 +179,7 @@ class RedesignTests(TestCase):
         self.assertIn("Received by a stand-in subscriber inside this app, not by a real supplier.", self.html)
 
 
-class OverDeliveryDialogTests(TestCase):
+class OverDeliveryDialogTests(SignedIn, TestCase):
     """Case 3 of docs/slices/over_delivery_spec.md, as far as it shows in the files."""
 
     def test_3_page_has_a_dialog_with_cancel_first(self):
@@ -193,7 +196,7 @@ class OverDeliveryDialogTests(TestCase):
         self.assertIn('mark.hidden = mark.textContent === ""', script)
 
 
-class FailedWebhookListTests(TestCase):
+class FailedWebhookListTests(SignedIn, TestCase):
     """Case 7 of docs/slices/webhook_retries_spec.md."""
 
     def test_7_page_has_the_list_and_the_script_resends(self):
@@ -204,7 +207,7 @@ class FailedWebhookListTests(TestCase):
         self.assertIn("/resend/", script)
 
 
-class OrderStatusOnDeskTests(TestCase):
+class OrderStatusOnDeskTests(SignedIn, TestCase):
     """Case 8 of docs/slices/order_status_spec.md."""
 
     def test_8_desk_shows_and_updates_the_order_status(self):
@@ -223,7 +226,7 @@ class OrderStatusOnDeskTests(TestCase):
         self.assertIn("other.dataset.po === order.po_number", script)
 
 
-class OtherSuppliersTests(TestCase):
+class OtherSuppliersTests(SignedIn, TestCase):
     """Cases 1, 2 and 6 of docs/slices/other_suppliers_spec.md."""
 
     @classmethod
@@ -240,7 +243,7 @@ class OtherSuppliersTests(TestCase):
         cls.current = suppliers[0]
 
     def test_1_and_2_each_line_says_how_many_others(self):
-        with self.assertNumQueries(2):
+        with self.assertNumQueries(4):  # session, user, lines, supplier terms
             html = self.client.get("/demo/").content.decode()
         self.assertEqual(len(re.findall(r'class="others"', html)), 1)
         self.assertRegex(html, r'aria-label="Who else supplies Shared part\? 2 others"')
@@ -256,3 +259,15 @@ class OtherSuppliersTests(TestCase):
         script = read_static("supplier_graph/demo.js")
         self.assertIn("suppliersDialog.showModal()", script)
         self.assertIn("Could not load suppliers.", script)
+
+
+class SignedInDeskTests(SignedIn, TestCase):
+    """Case 7 of docs/slices/require_login_spec.md."""
+
+    def test_7_desk_says_who_is_signed_in_and_sends_the_token(self):
+        html = self.client.get("/demo/").content.decode()
+        self.assertIn("Signed in as <strong>clerk</strong>", html)
+        self.assertRegex(html, r'<form method="post" action="/logout/"[^>]*>\s*<input[^>]*name="csrfmiddlewaretoken"')
+        # The script is not run here, so this only guards the wiring against being dropped.
+        script = read_static("supplier_graph/demo.js")
+        self.assertEqual(script.count('"X-CSRFToken": csrfToken()'), 2)

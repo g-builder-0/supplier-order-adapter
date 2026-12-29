@@ -230,3 +230,12 @@ test("others 4 and 5. sorting, with a missing price last", () => {
   assert.strictEqual(ui.priceText("0.05"), "$0.05 each");
   assert.strictEqual(ui.priceText("0.5"), "$0.50 each");
 });
+
+// Login (spec: docs/slices/require_login_spec.md).
+test("login 7. a refused submission says to sign in again", () => {
+  const result = ui.describeResult(403, { detail: "x" }, {});
+  assert.deepStrictEqual(result, {
+    kind: "error",
+    text: "You are signed out, so nothing was recorded. Reload the page, sign in and submit again.",
+  });
+});

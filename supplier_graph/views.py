@@ -2,6 +2,8 @@ from django.db import transaction
 from django.db.models import F
 from django.shortcuts import get_object_or_404
 from rest_framework import status
+from rest_framework.authentication import SessionAuthentication
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -45,9 +47,9 @@ class ReceivingEventCreateView(APIView):
     than implicit in a receiver function elsewhere.
     """
 
-    # No login is needed here. Reading the session anyway made a logged-in
-    # admin's request from the desk fail the CSRF check (D-042).
-    authentication_classes = []
+    # Signed-in people only. Session login also means the CSRF token is checked (D-054).
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAuthenticated]
 
     def post(self, request):
         serializer = ReceivingEventCreateSerializer(data=request.data)
@@ -59,7 +61,7 @@ class ReceivingEventCreateView(APIView):
         )
 
         with transaction.atomic():
-            event = serializer.save()
+            event = serializer.save(received_by=request.user)
             self._apply_receipt(order_line, event)
             order = order_line.purchase_order
             update_order_status(order)

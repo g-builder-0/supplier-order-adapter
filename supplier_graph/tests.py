@@ -51,6 +51,18 @@ def expected_secret(supplier_id):
     return hmac.new(SECRET.encode(), f"supplier:{supplier_id}".encode(), hashlib.sha256).hexdigest()
 
 
+class SignedIn:
+    """For tests of things that need a login (D-054)."""
+
+    def setUp(self):
+        super().setUp()
+        sign_in(self.client)
+
+
+def sign_in(client):
+    client.force_login(User.objects.get_or_create(username="clerk")[0])
+
+
 def make_order_line(quantity_ordered=10):
     supplier = Supplier.objects.create(name="Test Supplier")
     part = Part.objects.create(sku="TST-1", name="Test part")
@@ -61,7 +73,7 @@ def make_order_line(quantity_ordered=10):
     )
 
 
-class ReceivingEventTests(APITestCase):
+class ReceivingEventTests(SignedIn, APITestCase):
     url = "/api/receiving-events/"
 
     def post_event(self, line, quantity, condition="good"):
@@ -126,7 +138,7 @@ def make_order_line_unique(quantity_ordered):
     )
 
 
-class WebhookDispatchAfterCommitTests(TransactionTestCase):
+class WebhookDispatchAfterCommitTests(SignedIn, TransactionTestCase):
     """TransactionTestCase so connection.in_atomic_block reflects the view's real transaction."""
 
     def test_6_dispatch_happens_outside_transaction(self):
@@ -193,10 +205,11 @@ class DispatchEventTests(TestCase):
 
 
 @override_settings(WEBHOOK_SECRET=SECRET)
-class WebhookReceiverTests(APITestCase):
+class WebhookReceiverTests(SignedIn, APITestCase):
     body = {"event_type": "order_line.received", "data": {"a": 1}}
 
     def setUp(self):
+        super().setUp()
         self.supplier = Supplier.objects.create(name="Receiver Co")
         self.other = Supplier.objects.create(name="Other Co")
 
@@ -233,14 +246,14 @@ class WebhookReceiverTests(APITestCase):
         WebhookDeliveryLog.objects.create(
             event_type="y", payload={}, signature_valid=True, supplier=self.supplier
         )
-        with self.assertNumQueries(1):
+        with self.assertNumQueries(3):
             response = self.client.get("/api/demo/webhook-log/")
         names = {d["event_type"]: d["supplier_name"] for d in response.data}
         self.assertEqual(names, {"x": None, "y": "Receiver Co"})
 
 
 @override_settings(WEBHOOK_SECRET=SECRET)
-class SupplierWebhookTests(TransactionTestCase):
+class SupplierWebhookTests(SignedIn, TransactionTestCase):
     """Spec: docs/slices/supplier_webhooks_spec.md."""
 
     def receive(self, line):
@@ -331,7 +344,7 @@ class KnowledgeGraphTests(APITestCase):
         self.assertIsNone(prices["A-0"])
 
 
-class SeedAndDemoPageTests(TestCase):
+class SeedAndDemoPageTests(SignedIn, TestCase):
     def test_14_seed_creates_readme_counts_and_is_idempotent(self):
         for _ in range(2):
             call_command("seed_demo_data", stdout=StringIO())
@@ -344,7 +357,7 @@ class SeedAndDemoPageTests(TestCase):
         self.assertEqual(self.client.get("/demo/").status_code, 200)
 
 
-class SupplierNoteTests(TransactionTestCase):
+class SupplierNoteTests(SignedIn, TransactionTestCase):
     """Spec: docs/slices/supplier_note_spec.md."""
 
     def submit(self, **extra):
@@ -369,7 +382,7 @@ class SupplierNoteTests(TransactionTestCase):
         self.assertEqual(data["supplier_note"], "")
 
 
-class GoodUnitsOnlyTests(APITestCase):
+class GoodUnitsOnlyTests(SignedIn, APITestCase):
     """Spec: docs/slices/good_units_spec.md."""
 
     def receive(self, line, *deliveries):
@@ -409,7 +422,7 @@ class GoodUnitsOnlyTests(APITestCase):
         self.assertEqual(result, (10, OrderLine.Status.FLAGGED))
 
 
-class OverDeliveryTests(APITestCase):
+class OverDeliveryTests(SignedIn, APITestCase):
     """Spec: docs/slices/over_delivery_spec.md."""
 
     # (received before, quantity, condition, received after, quantity_over), 500 ordered.
@@ -449,7 +462,7 @@ class OverDeliveryTests(APITestCase):
         self.assertEqual(html.count('<span class="over-mark" hidden></span>'), 1)
 
 
-class ConcurrentDeliveryTests(APITestCase):
+class ConcurrentDeliveryTests(SignedIn, APITestCase):
     """Spec: docs/slices/lost_updates_spec.md."""
 
     def receive_after_another_delivery(self, condition):
@@ -486,7 +499,7 @@ class ConcurrentDeliveryTests(APITestCase):
 
 
 @override_settings(WEBHOOK_SECRET=SECRET)
-class WebhookRetryTests(TransactionTestCase):
+class WebhookRetryTests(SignedIn, TransactionTestCase):
     """Spec: docs/slices/webhook_retries_spec.md."""
 
     url = "http://supplier.invalid/hook"
@@ -618,26 +631,83 @@ class WebhookRetryTests(TransactionTestCase):
         self.assertEqual(OutboundWebhook.objects.exclude(status="delivered").count(), 0)
 
 
-class AdminSessionTests(TestCase):
-    """Spec: docs/slices/admin_session_spec.md."""
+class LoginTests(TestCase):
+    """Cases 1-6 and 8 of docs/slices/require_login_spec.md."""
 
-    def test_1_logged_in_admin_can_record_a_delivery(self):
-        line = make_order_line(10)
+    url = "/api/receiving-events/"
+    password = "test-only-pass-123"
+
+    def setUp(self):
+        self.line = make_order_line(10)
+        self.user = User.objects.create_user("clerk", password=self.password)
+        self.body = {"order_line": self.line.pk, "quantity": 4, "condition": "good"}
+
+    def post(self, client, token=None, **extra):
+        headers = {"X-CSRFToken": token} if token else {}
+        return client.post(self.url, {**self.body, **extra}, content_type="application/json", headers=headers)
+
+    def signed_in_client(self):
+        """Signs in through the page, with CSRF checks on as a browser has them."""
         client = Client(enforce_csrf_checks=True)
-        client.force_login(User.objects.create_superuser("test-admin"))
+        client.get("/login/")
         response = client.post(
-            "/api/receiving-events/",
-            {"order_line": line.pk, "quantity": 4, "condition": "good"},
-            content_type="application/json",
+            "/login/",
+            {"username": "clerk", "password": self.password, "csrfmiddlewaretoken": client.cookies["csrftoken"].value},
         )
+        self.assertRedirects(response, "/demo/", fetch_redirect_response=False)
+        client.get("/demo/")
+        return client, client.cookies["csrftoken"].value
+
+    def test_1_signed_out_records_nothing(self):
+        self.assertEqual(self.post(self.client).status_code, 403)
+        self.assertEqual(ReceivingEvent.objects.count(), 0)
+
+    def test_2_and_4_saved_with_the_signed_in_name(self):
+        other = User.objects.create_user("someone-else")
+        client, token = self.signed_in_client()
+        response = self.post(client, token, received_by=other.pk)
         self.assertEqual(response.status_code, 201)
+        self.assertEqual(ReceivingEvent.objects.get().received_by, self.user)
+        self.assertEqual(response.json()["receiving_event"]["received_by"], "clerk")
+
+    def test_3_no_csrf_token_is_refused(self):
+        client, _ = self.signed_in_client()
+        self.assertEqual(self.post(client).status_code, 403)
+        self.assertEqual(ReceivingEvent.objects.count(), 0)
+
+    def test_5_what_needs_a_login(self):
+        response = self.client.get("/demo/")
+        self.assertRedirects(response, "/login/?next=/demo/", fetch_redirect_response=False)
+        self.assertEqual(self.client.get("/api/demo/webhook-log/").status_code, 403)
+        self.assertEqual(self.client.get("/api/demo/failed-webhooks/").status_code, 403)
+        self.assertEqual(self.client.post("/api/demo/failed-webhooks/1/resend/").status_code, 403)
+        supplier = self.line.purchase_order.supplier
+        receiver = f"/api/demo/webhook-receiver/{supplier.pk}/"
+        self.assertEqual(self.client.post(receiver, {}, content_type="application/json").status_code, 200)
+
+    def test_6_wrong_password_and_sign_out(self):
+        response = self.client.post("/login/", {"username": "clerk", "password": "wrong"})
+        self.assertContains(response, "That user name and password do not match.")
+        client, token = self.signed_in_client()
+        response = client.post("/logout/", {"csrfmiddlewaretoken": token})
+        self.assertRedirects(response, "/login/", fetch_redirect_response=False)
+        self.assertEqual(client.get("/demo/").status_code, 302)
+
+    def test_8_webhook_does_not_name_the_employee(self):
+        supplier = self.line.purchase_order.supplier
+        supplier.webhook_url = "http://supplier.invalid/hook"
+        supplier.save()
+        client, token = self.signed_in_client()
+        with mock.patch("supplier_graph.views.dispatch_event", return_value="") as send:
+            self.post(client, token)
+        self.assertNotIn("clerk", json.dumps(send.call_args.args[1]))
 
 
 NOW = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
 
 
 @override_settings(WEBHOOK_SECRET=SECRET)
-class AutoRetryTests(TestCase):
+class AutoRetryTests(SignedIn, TestCase):
     """Spec: docs/slices/auto_retry_spec.md."""
 
     def make_record(self, age=timedelta(0), **fields):
@@ -763,10 +833,11 @@ class AutoRetryTests(TestCase):
         self.assertEqual(second.status, "delivered")
 
 
-class OrderStatusTests(APITestCase):
+class OrderStatusTests(SignedIn, APITestCase):
     """Cases 1-7 of docs/slices/order_status_spec.md."""
 
     def setUp(self):
+        super().setUp()
         supplier = Supplier.objects.create(name="Test Supplier")
         self.order = PurchaseOrder.objects.create(supplier=supplier, po_number="PO-TEST-1")
         self.lines = []

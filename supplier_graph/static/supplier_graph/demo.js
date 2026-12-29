@@ -19,6 +19,10 @@ function describeResult(status, data, labels) {
     const parts = Object.entries(data).map(([field, messages]) => `${field}: ${[].concat(messages).join(" ")}`);
     return { kind: "error", text: `Could not record the event. ${parts.join(" ")}` };
   }
+  // 403 means the sign-in has ended, or was replaced in another tab.
+  if (status === 403) {
+    return { kind: "error", text: "You are signed out, so nothing was recorded. Reload the page, sign in and submit again." };
+  }
   return { kind: "error", text: `The server could not record the event (error ${status}). Try again.` };
 }
 
@@ -161,6 +165,9 @@ if (typeof document !== "undefined") {
   // How many log refreshes (2 s apart) a delivery keeps its "new" marker, so it is long enough to notice.
   const NEW_MARKER_POLLS = 3;
   const newMarkers = new Map();
+
+  // Django's proof that a POST came from this page; it is in the sign-out form.
+  const csrfToken = () => document.querySelector('[name="csrfmiddlewaretoken"]').value;
 
   function element(tag, className, text) {
     const el = document.createElement(tag);
@@ -375,7 +382,7 @@ if (typeof document !== "undefined") {
     try {
       const res = await fetch("/api/receiving-events/", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
         body: JSON.stringify(body),
       });
       let data = null;
@@ -469,6 +476,11 @@ if (typeof document !== "undefined") {
   async function refreshLog() {
     try {
       const res = await fetch("/api/demo/webhook-log/");
+      if (res.status === 403) {
+        renderedKey = "";
+        logEl.replaceChildren(element("li", "empty", "You are signed out. Reload the page and sign in."));
+        return;
+      }
       const deliveries = await res.json();
       renderLog(deliveries);
       seenIds = new Set(deliveries.map((d) => d.id));
@@ -486,12 +498,14 @@ if (typeof document !== "undefined") {
   async function resend(id, button) {
     button.disabled = true;
     try {
-      const res = await fetch(`/api/demo/failed-webhooks/${id}/resend/`, { method: "POST" });
+      const res = await fetch(`/api/demo/failed-webhooks/${id}/resend/`, { method: "POST", headers: { "X-CSRFToken": csrfToken() } });
       if (!res.ok) throw new Error(res.status);
       const result = await res.json();
       failedStatus.textContent = result.delivered ? "Delivered." : result.busy ? result.error : `Still not delivered. ${result.error}`;
     } catch (err) {
-      failedStatus.textContent = "Could not resend. Check that the server is running, then try again.";
+      failedStatus.textContent = err.message === "403"
+        ? "You are signed out. Reload the page and sign in."
+        : "Could not resend. Check that the server is running, then try again.";
     }
     button.disabled = false;
     await refreshFailed();
@@ -503,7 +517,9 @@ if (typeof document !== "undefined") {
   async function refreshFailed() {
     let items;
     try {
-      items = await (await fetch("/api/demo/failed-webhooks/")).json();
+      const res = await fetch("/api/demo/failed-webhooks/");
+      if (!res.ok) return; // The log below says why.
+      items = await res.json();
     } catch (err) {
       return; // The log below already says when the server cannot be reached.
     }
