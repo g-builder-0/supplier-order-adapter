@@ -13,6 +13,7 @@ from .models import (
     Supplier,
     SupplierPart,
 )
+from .order_status import update_order_status
 from .serializers import (
     OrderLineStatusSerializer,
     PartSupplierSerializer,
@@ -37,7 +38,8 @@ class ReceivingEventCreateView(APIView):
     POST /api/receiving-events/
 
     Records a ReceivingEvent against an OrderLine and, in the same atomic
-    transaction, recomputes that line's quantity_received and status. The
+    transaction, recomputes that line's quantity_received and status, and its
+    purchase order's status. The
     status/quantity update intentionally happens here rather than via a
     signal, so the transaction boundary is explicit and visible rather
     than implicit in a receiver function elsewhere.
@@ -59,6 +61,8 @@ class ReceivingEventCreateView(APIView):
         with transaction.atomic():
             event = serializer.save()
             self._apply_receipt(order_line, event)
+            order = order_line.purchase_order
+            update_order_status(order)
             webhook = self._queue_status_event(order_line, event)
 
         # Fired after the transaction above has committed, deliberately
@@ -71,6 +75,11 @@ class ReceivingEventCreateView(APIView):
             {
                 "receiving_event": ReceivingEventSerializer(event).data,
                 "order_line": OrderLineStatusSerializer(order_line).data,
+                "purchase_order": {
+                    "po_number": order.po_number,
+                    "status": order.status,
+                    "status_display": order.get_status_display(),
+                },
             },
             status=status.HTTP_201_CREATED,
         )

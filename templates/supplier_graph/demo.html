@@ -45,6 +45,7 @@
         <td data-label="Part">
           <span class="part-name">{{ line.supplier_part.part.name }}</span>
           <span class="part-meta">{{ line.purchase_order.po_number }} · {{ line.supplier_part.part.sku }} · {{ line.supplier_part.supplier.name }}</span>
+          <span class="part-meta">Order: <span class="order-status">{{ line.purchase_order.get_status_display }}</span></span>
         </td>
         <td data-label="Progress">
           <progress value="{{ line.quantity_received }}" max="{{ line.quantity_ordered }}" aria-label="Units received"></progress>

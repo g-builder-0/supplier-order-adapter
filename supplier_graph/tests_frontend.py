@@ -202,3 +202,22 @@ class FailedWebhookListTests(TestCase):
         script = read_static("supplier_graph/demo.js")
         self.assertIn('fetch("/api/demo/failed-webhooks/")', script)
         self.assertIn("/resend/", script)
+
+
+class OrderStatusOnDeskTests(TestCase):
+    """Case 8 of docs/slices/order_status_spec.md."""
+
+    def test_8_desk_shows_and_updates_the_order_status(self):
+        supplier = Supplier.objects.create(name="Test Supplier")
+        part = Part.objects.create(sku="TST-1", name="Test part")
+        supplier_part = SupplierPart.objects.create(supplier=supplier, part=part, lead_time_days=5)
+        order = PurchaseOrder.objects.create(supplier=supplier, po_number="PO-TEST-1", status="partial")
+        OrderLine.objects.create(purchase_order=order, supplier_part=supplier_part, quantity_ordered=10)
+
+        html = self.client.get("/demo/").content.decode()
+        self.assertIn('Order: <span class="order-status">Partially received</span>', html)
+
+        # The script is not run here, so this only guards the wiring against being dropped.
+        script = read_static("supplier_graph/demo.js")
+        self.assertIn("updateOrderStatus(data.purchase_order)", script)
+        self.assertIn("other.dataset.po === order.po_number", script)

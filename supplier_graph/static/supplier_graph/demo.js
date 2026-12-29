@@ -202,6 +202,13 @@ if (typeof document !== "undefined") {
     option.textContent = `${row.dataset.po} / ${row.dataset.sku} (${line.quantity_received}/${line.quantity_ordered})`;
   }
 
+  // One order can have several lines on the desk; they all show its status.
+  function updateOrderStatus(order) {
+    for (const other of rows) {
+      if (other.dataset.po === order.po_number) other.querySelector(".order-status").textContent = order.status_display;
+    }
+  }
+
   for (const tile of tiles) {
     tile.addEventListener("click", () => {
       activeFilter = tile.dataset.filter;
@@ -268,6 +275,7 @@ if (typeof document !== "undefined") {
         const row = rows.find((r) => r.dataset.orderLineId === String(body.order_line));
         if (row) {
           updateRow(row, data.order_line);
+          updateOrderStatus(data.purchase_order);
           updateCounts();
           applyFilter();
           form.supplier_note.value = "";

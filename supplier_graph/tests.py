@@ -761,3 +761,84 @@ class AutoRetryTests(TestCase):
         self.assertEqual(events, ["send", "send", 30, 30])
         second.refresh_from_db()
         self.assertEqual(second.status, "delivered")
+
+
+class OrderStatusTests(APITestCase):
+    """Cases 1-7 of docs/slices/order_status_spec.md."""
+
+    def setUp(self):
+        supplier = Supplier.objects.create(name="Test Supplier")
+        self.order = PurchaseOrder.objects.create(supplier=supplier, po_number="PO-TEST-1")
+        self.lines = []
+        for number in (1, 2, 3):
+            part = Part.objects.create(sku=f"TST-{number}", name="Test part")
+            supplier_part = SupplierPart.objects.create(supplier=supplier, part=part, lead_time_days=5)
+            self.lines.append(
+                OrderLine.objects.create(
+                    purchase_order=self.order, supplier_part=supplier_part, quantity_ordered=500
+                )
+            )
+
+    def receive(self, line, quantity, condition="good"):
+        response = self.client.post(
+            "/api/receiving-events/",
+            {"order_line": line.pk, "quantity": quantity, "condition": condition},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        return response
+
+    def order_status(self):
+        self.order.refresh_from_db()
+        return self.order.status
+
+    def test_1_part_of_a_line(self):
+        self.assertEqual(self.order_status(), "open")
+        self.receive(self.lines[0], 200)
+        self.assertEqual(self.order_status(), "partial")
+
+    def test_2_last_line_completes_the_order(self):
+        self.receive(self.lines[0], 500)
+        self.receive(self.lines[1], 500)
+        self.receive(self.lines[2], 499)
+        self.assertEqual(self.order_status(), "partial")
+        self.receive(self.lines[2], 1)
+        self.assertEqual(self.order_status(), "received")
+
+    def test_3_flagged_line_with_all_its_units_does_not_hold_the_order(self):
+        for line in self.lines:
+            self.receive(line, 500)
+        self.receive(self.lines[2], 200, "damaged")
+        self.lines[2].refresh_from_db()
+        self.assertEqual(self.lines[2].status, OrderLine.Status.FLAGGED)
+        self.assertEqual(self.order_status(), "received")
+
+    def test_4_damaged_delivery_alone(self):
+        self.receive(self.lines[0], 500, "damaged")
+        self.assertEqual(self.order_status(), "open")
+
+    def test_5_closed_and_cancelled_are_left_alone(self):
+        for status in ("closed", "cancelled"):
+            with self.subTest(status=status):
+                PurchaseOrder.objects.filter(pk=self.order.pk).update(status=status)
+                response = self.receive(self.lines[0], 100)
+                self.assertEqual(self.order_status(), status)
+                self.assertEqual(response.data["purchase_order"]["status"], status)
+
+    def test_6_response_states_the_order_status(self):
+        response = self.receive(self.lines[0], 200)
+        self.assertEqual(
+            response.data["purchase_order"],
+            {"po_number": "PO-TEST-1", "status": "partial", "status_display": "Partially received"},
+        )
+
+    def test_7_command_corrects_existing_orders(self):
+        OrderLine.objects.filter(purchase_order=self.order).update(quantity_received=500)
+        out = StringIO()
+        call_command("update_order_statuses", stdout=out)
+        self.assertEqual(self.order_status(), "received")
+        self.assertEqual(out.getvalue().strip(), "Updated 1 purchase order(s).")
+
+        out = StringIO()
+        call_command("update_order_statuses", stdout=out)
+        self.assertEqual(out.getvalue().strip(), "Updated 0 purchase order(s).")
