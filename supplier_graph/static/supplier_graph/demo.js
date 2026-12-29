@@ -90,6 +90,46 @@ function failureText(item) {
   return `${tried} Next try due ${new Date(item.next_attempt_at).toLocaleTimeString()}.`;
 }
 
+// Prices arrive as exact decimal text; compare them in whole cents, never as fractions.
+function priceCents(text) {
+  if (text === null || text === undefined) return null;
+  const [units, cents = ""] = String(text).split(".");
+  return Number(units) * 100 + Number(cents.padEnd(2, "0"));
+}
+
+function money(cents) {
+  return `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+}
+
+function priceText(text) {
+  const cents = priceCents(text);
+  return cents === null ? "Price not on file" : `${money(cents)} each`;
+}
+
+function days(count) {
+  return `${count} ${count === 1 ? "day" : "days"}`;
+}
+
+// How another supplier's terms differ from those of the one on the order (D-052).
+function compareTerms(other, current) {
+  const wait = other.lead_time_days - current.lead_time_days;
+  const delivery = wait === 0 ? "Same delivery time" : `${days(Math.abs(wait))} ${wait < 0 ? "sooner" : "later"}`;
+  const theirs = priceCents(other.unit_price);
+  const ours = priceCents(current.unit_price);
+  if (theirs === null || ours === null) return { delivery, price: "" };
+  const gap = theirs - ours;
+  const price = gap === 0 ? "Same price" : `${money(Math.abs(gap))} ${gap < 0 ? "less" : "more"} each`;
+  return { delivery, price };
+}
+
+function sortSuppliers(suppliers, by) {
+  const cost = (s) => priceCents(s.unit_price) ?? Number.MAX_SAFE_INTEGER;
+  const byDelivery = (a, b) => a.lead_time_days - b.lead_time_days;
+  const byPrice = (a, b) => cost(a) - cost(b);
+  const [first, second] = by === "price" ? [byPrice, byDelivery] : [byDelivery, byPrice];
+  return [...suppliers].sort((a, b) => first(a, b) || second(a, b) || a.supplier_name.localeCompare(b.supplier_name));
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     describeResult,
@@ -104,6 +144,9 @@ if (typeof module !== "undefined") {
     overMark,
     overDeliveryWarning,
     failureText,
+    priceText,
+    compareTerms,
+    sortSuppliers,
   };
 }
 
@@ -200,6 +243,79 @@ if (typeof document !== "undefined") {
     badge.className = "badge line-status status-" + line.status;
     const option = [...form.order_line.options].find((o) => o.value === row.dataset.orderLineId);
     option.textContent = `${row.dataset.po} / ${row.dataset.sku} (${line.quantity_received}/${line.quantity_ordered})`;
+  }
+
+  const suppliersDialog = document.getElementById("suppliers-dialog");
+  const suppliersState = document.getElementById("suppliers-state");
+  const suppliersBody = document.getElementById("suppliers-body");
+  let shownSuppliers = { current: null, others: [] };
+  // Stops a slow answer for one line filling the window opened for another.
+  let supplierRequest = 0;
+
+  function supplierCard(supplier, current) {
+    const card = element(current ? "li" : "div", "supplier-card");
+    card.append(element("p", "supplier-name", supplier.supplier_name));
+    const difference = current ? compareTerms(supplier, current) : null;
+    const facts = element("dl");
+    for (const [label, value, note] of [
+      ["Delivery", `Usually ${days(supplier.lead_time_days)}`, difference?.delivery],
+      ["Price", priceText(supplier.unit_price), difference?.price],
+      ["Certification", supplier.certification_level_display],
+    ]) {
+      const cell = element("dd", "", value);
+      if (note) {
+        const better = /sooner|less/.test(note) ? "better" : /later|more/.test(note) ? "worse" : "same";
+        cell.append(element("span", "difference difference-" + better, note));
+      }
+      facts.append(element("dt", "", label), cell);
+    }
+    card.append(facts);
+    if (supplier.contact_email) {
+      const link = element("a", "", supplier.contact_email);
+      link.href = "mailto:" + supplier.contact_email;
+      const contact = element("p", "supplier-contact", "Contact: ");
+      contact.append(link);
+      card.append(contact);
+    }
+    return card;
+  }
+
+  function renderSuppliers() {
+    const by = suppliersDialog.querySelector('input[name="sort"]:checked').value;
+    const { current, others } = shownSuppliers;
+    document.getElementById("supplier-list").replaceChildren(
+      ...sortSuppliers(others, by).map((s) => supplierCard(s, current)),
+    );
+  }
+
+  async function showSuppliers(row) {
+    const request = ++supplierRequest;
+    document.getElementById("suppliers-title").textContent = `Who else supplies ${row.dataset.partName}?`;
+    suppliersBody.hidden = true;
+    suppliersState.textContent = "Loading…";
+    suppliersDialog.querySelector('input[value="delivery"]').checked = true;
+    suppliersDialog.showModal();
+    try {
+      const res = await fetch(`/api/parts/${encodeURIComponent(row.dataset.sku)}/suppliers/`);
+      if (!res.ok) throw new Error(res.status);
+      const { suppliers } = await res.json();
+      if (request !== supplierRequest) return;
+      const current = suppliers.find((s) => String(s.supplier_id) === row.dataset.supplierId);
+      shownSuppliers = { current, others: suppliers.filter((s) => s !== current) };
+      document.getElementById("current-supplier").replaceChildren(supplierCard(current));
+      renderSuppliers();
+      suppliersState.textContent = "";
+      suppliersBody.hidden = false;
+    } catch (err) {
+      if (request === supplierRequest) {
+        suppliersState.textContent = "Could not load suppliers. Check the server is running, then close this and try again.";
+      }
+    }
+  }
+
+  suppliersDialog.addEventListener("change", renderSuppliers);
+  for (const row of rows) {
+    row.querySelector(".others")?.addEventListener("click", () => showSuppliers(row));
   }
 
   // One order can have several lines on the desk; they all show its status.

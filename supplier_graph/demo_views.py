@@ -15,7 +15,13 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import OrderLine, OutboundWebhook, Supplier, WebhookDeliveryLog
+from .models import (
+    OrderLine,
+    OutboundWebhook,
+    Supplier,
+    SupplierPart,
+    WebhookDeliveryLog,
+)
 from .serializers import WebhookDeliveryLogSerializer
 from .webhooks import generate_signature, send_outbound, supplier_secret
 
@@ -133,6 +139,10 @@ class DemoPageView(TemplateView):
                 "purchase_order", "supplier_part__part", "supplier_part__supplier"
             ).order_by("purchase_order__po_number", "id")
         )
+        # One query for every line's "Who else supplies this?" count (D-051).
+        per_part = Counter(SupplierPart.objects.values_list("part_id", flat=True))
+        for line in context["order_lines"]:
+            line.other_suppliers = per_part[line.supplier_part.part_id] - 1
         counts = Counter(line.status for line in context["order_lines"])
         context["tiles"] = [{"value": "all", "label": "All lines", "count": len(context["order_lines"])}] + [
             {"value": value, "label": label, "count": counts[value]} for value, label in OrderLine.Status.choices

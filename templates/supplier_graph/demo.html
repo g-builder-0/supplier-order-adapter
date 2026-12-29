@@ -40,12 +40,14 @@
       {% for line in order_lines %}
       <tr data-order-line-id="{{ line.id }}" data-status="{{ line.status }}"
           data-po="{{ line.purchase_order.po_number }}" data-sku="{{ line.supplier_part.part.sku }}"
+          data-part-name="{{ line.supplier_part.part.name }}" data-supplier-id="{{ line.supplier_part.supplier_id }}"
           data-ordered="{{ line.quantity_ordered }}" data-received="{{ line.quantity_received }}"
           data-search="{{ line.purchase_order.po_number }} {{ line.supplier_part.part.sku }} {{ line.supplier_part.part.name }} {{ line.supplier_part.supplier.name }}">
         <td data-label="Part">
           <span class="part-name">{{ line.supplier_part.part.name }}</span>
           <span class="part-meta">{{ line.purchase_order.po_number }} · {{ line.supplier_part.part.sku }} · {{ line.supplier_part.supplier.name }}</span>
           <span class="part-meta">Order: <span class="order-status">{{ line.purchase_order.get_status_display }}</span></span>
+          {% if line.other_suppliers %}<button type="button" class="others" aria-haspopup="dialog" aria-label="Who else supplies {{ line.supplier_part.part.name }}? {{ line.other_suppliers }} other{{ line.other_suppliers|pluralize }}">Who else supplies this? ({{ line.other_suppliers }})</button>{% else %}<span class="part-meta">No other supplier on file</span>{% endif %}
         </td>
         <td data-label="Progress">
           <progress value="{{ line.quantity_received }}" max="{{ line.quantity_ordered }}" aria-label="Units received"></progress>
@@ -116,6 +118,26 @@
   <form method="dialog" class="dialog-actions">
     <button value="cancel" autofocus>Cancel</button>
     <button value="record" class="record">Record it</button>
+  </form>
+</dialog>
+
+<dialog id="suppliers-dialog" aria-labelledby="suppliers-title">
+  <h2 id="suppliers-title">Who else supplies this?</h2>
+  <p id="suppliers-state" class="hint" role="status"></p>
+  <div id="suppliers-body" hidden>
+    <h3>On this order now</h3>
+    <div id="current-supplier"></div>
+    <h3>Other suppliers</h3>
+    <fieldset class="sort">
+      <legend>Show first</legend>
+      <label class="choice"><input type="radio" name="sort" value="delivery" checked> Soonest delivery</label>
+      <label class="choice"><input type="radio" name="sort" value="price"> Lowest price</label>
+    </fieldset>
+    <ul id="supplier-list"></ul>
+    <p class="hint">Terms on file today (invented demo data). The price agreed on this order may differ.</p>
+  </div>
+  <form method="dialog" class="dialog-actions">
+    <button value="close">Close</button>
   </form>
 </dialog>
 

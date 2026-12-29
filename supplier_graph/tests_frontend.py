@@ -221,3 +221,38 @@ class OrderStatusOnDeskTests(TestCase):
         script = read_static("supplier_graph/demo.js")
         self.assertIn("updateOrderStatus(data.purchase_order)", script)
         self.assertIn("other.dataset.po === order.po_number", script)
+
+
+class OtherSuppliersTests(TestCase):
+    """Cases 1, 2 and 6 of docs/slices/other_suppliers_spec.md."""
+
+    @classmethod
+    def setUpTestData(cls):
+        suppliers = [Supplier.objects.create(name=f"Supplier {n}") for n in (1, 2, 3)]
+        shared = Part.objects.create(sku="TST-1", name="Shared part")
+        lonely = Part.objects.create(sku="TST-2", name="Lonely part")
+        order = PurchaseOrder.objects.create(supplier=suppliers[0], po_number="PO-TEST-1")
+        for supplier in suppliers:
+            SupplierPart.objects.create(supplier=supplier, part=shared, lead_time_days=5)
+        SupplierPart.objects.create(supplier=suppliers[0], part=lonely, lead_time_days=5)
+        for supplier_part in suppliers[0].supplier_parts.all():
+            OrderLine.objects.create(purchase_order=order, supplier_part=supplier_part, quantity_ordered=10)
+        cls.current = suppliers[0]
+
+    def test_1_and_2_each_line_says_how_many_others(self):
+        with self.assertNumQueries(2):
+            html = self.client.get("/demo/").content.decode()
+        self.assertEqual(len(re.findall(r'class="others"', html)), 1)
+        self.assertRegex(html, r'aria-label="Who else supplies Shared part\? 2 others"')
+        self.assertIn("Who else supplies this? (2)", html)
+        self.assertIn("No other supplier on file", html)
+        self.assertIn(f'data-supplier-id="{self.current.pk}"', html)
+
+    def test_6_window_closes_and_reports_failure(self):
+        html = self.client.get("/demo/").content.decode()
+        self.assertRegex(html, r'<dialog id="suppliers-dialog" aria-labelledby="suppliers-title">')
+        self.assertRegex(html, r'<form method="dialog"[^>]*>\s*<button[^>]*>Close</button>')
+        # The script is not run here, so these only guard the wiring against being dropped.
+        script = read_static("supplier_graph/demo.js")
+        self.assertIn("suppliersDialog.showModal()", script)
+        self.assertIn("Could not load suppliers.", script)

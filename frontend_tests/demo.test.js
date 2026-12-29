@@ -189,3 +189,44 @@ test("auto 9. a failed line says when it is next tried, or that it needs a perso
   assert.ok(ui.failureText({ ...item, state: "given_up" }).endsWith("Tried 2 times. Gave up: needs a person."));
   assert.ok(ui.failureText({ ...item, state: "sending" }).endsWith("Being sent now."));
 });
+
+// Who else supplies this (spec: docs/slices/other_suppliers_spec.md). Terms are the seed's.
+const term = (supplier_name, lead_time_days, unit_price) => ({ supplier_name, lead_time_days, unit_price });
+
+test("others 3. differences are worded against the current supplier", () => {
+  const washer = term("Acme", 4, "0.06");
+  const bolt = term("Acme", 5, "0.42");
+  assert.deepStrictEqual(ui.compareTerms(term("Summit", 3, "0.05"), washer), {
+    delivery: "1 day sooner",
+    price: "$0.01 less each",
+  });
+  assert.deepStrictEqual(ui.compareTerms(term("Titan", 12, "0.38"), bolt), {
+    delivery: "7 days later",
+    price: "$0.04 less each",
+  });
+  assert.deepStrictEqual(ui.compareTerms(term("Precision", 18, "0.95"), bolt), {
+    delivery: "13 days later",
+    price: "$0.53 more each",
+  });
+  assert.deepStrictEqual(ui.compareTerms(bolt, bolt), { delivery: "Same delivery time", price: "Same price" });
+});
+
+test("others 4 and 5. sorting, with a missing price last", () => {
+  const list = [
+    term("Titan", 12, "0.38"),
+    term("Unpriced", 1, null),
+    term("Acme", 5, "0.42"),
+    term("Zed", 5, "0.40"),
+    term("Big", 30, "10.00"),
+  ];
+  const names = (by) => ui.sortSuppliers(list, by).map((s) => s.supplier_name);
+  assert.deepStrictEqual(names("delivery"), ["Unpriced", "Zed", "Acme", "Titan", "Big"]);
+  assert.strictEqual(list[0].supplier_name, "Titan", "the list given is not reordered");
+  assert.deepStrictEqual(names("price"), ["Titan", "Zed", "Acme", "Big", "Unpriced"]);
+  assert.strictEqual(list[0].supplier_name, "Titan", "the list given is not reordered");
+  assert.strictEqual(ui.compareTerms(term("Unpriced", 1, null), term("Acme", 5, "0.42")).price, "");
+  assert.strictEqual(ui.compareTerms(term("Acme", 5, "0.42"), term("Unpriced", 1, null)).price, "");
+  assert.strictEqual(ui.priceText(null), "Price not on file");
+  assert.strictEqual(ui.priceText("0.05"), "$0.05 each");
+  assert.strictEqual(ui.priceText("0.5"), "$0.50 each");
+});
