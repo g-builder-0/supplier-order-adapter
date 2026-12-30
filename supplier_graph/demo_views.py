@@ -147,6 +147,7 @@ class DeliveryHistoryView(DeskAPIView):
                 "deliveries": [
                     {
                         "id": event.pk,
+                        "can_cancel": event.may_be_cancelled_by(request.user),
                         "cancellation": self._cancellation(event.open_cancellation),
                         "cancellations": [self._cancellation(c) for c in event.cancellations.all()],
                         "received_at": event.received_at,

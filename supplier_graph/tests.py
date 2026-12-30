@@ -1379,3 +1379,65 @@ class RestoreDeliveryTests(SignedIn, APITestCase):
         )
         self.assertTrue(again.data["duplicate"])
         self.assertNotIn("cancelled", again.data)
+
+
+class OwnCancelTests(SignedIn, APITestCase):
+    """Cases 1-5 of docs/slices/own_cancel_spec.md. "clerk" is an ordinary employee."""
+
+    receive = CorrectDeliveryTests.receive
+    cancel = CorrectDeliveryTests.cancel
+    state = CorrectDeliveryTests.state
+
+    def setUp(self):
+        super().setUp()
+        self.line = make_order_line(500)
+        Supplier.objects.update(webhook_url="http://127.0.0.1:9/hook/")
+        patcher = mock.patch("supplier_graph.views.dispatch_event", return_value="")
+        self.dispatch = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def sign_in_as(self, username, is_staff=False):
+        self.client.force_login(User.objects.get_or_create(username=username, defaults={"is_staff": is_staff})[0])
+
+    def history(self):
+        deliveries = self.client.get(f"/api/demo/order-lines/{self.line.pk}/deliveries/").json()["deliveries"]
+        return {d["id"]: d["can_cancel"] for d in deliveries}
+
+    def test_own_1_your_own(self):
+        pk = self.receive(200)
+        self.assertEqual(self.cancel(pk).status_code, 200)
+
+    def test_own_2_not_someone_elses(self):
+        pk = self.receive(200)
+        self.sign_in_as("sam")
+        self.dispatch.reset_mock()
+        response = self.cancel(pk)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            response.data,
+            {"detail": "Only the person who recorded this delivery, or a supervisor, can cancel it.", "code": "not_yours"},
+        )
+        self.assertEqual(self.state()[0], 200)
+        self.assertFalse(DeliveryCancellation.objects.exists())
+        self.dispatch.assert_not_called()
+
+    def test_own_3_a_supervisor_can_cancel_anyones(self):
+        pk = self.receive(200)
+        self.sign_in_as("jordan", is_staff=True)
+        self.assertEqual(self.cancel(pk).status_code, 200)
+
+    def test_own_4_no_recorder_means_supervisor_only(self):
+        OrderLine.objects.filter(pk=self.line.pk).update(quantity_received=10)
+        pk = ReceivingEvent.objects.create(order_line=self.line, quantity=10).pk
+        self.assertEqual(self.cancel(pk).status_code, 403)
+        self.sign_in_as("jordan", is_staff=True)
+        self.assertEqual(self.cancel(pk).status_code, 200)
+
+    def test_own_5_history_says_who_may(self):
+        mine = self.receive(200)
+        nobodys = ReceivingEvent.objects.create(order_line=self.line, quantity=1).pk
+        self.sign_in_as("sam")
+        theirs = self.receive(100)
+        self.assertEqual(self.history(), {mine: False, nobodys: False, theirs: True})
+        self.sign_in_as("jordan", is_staff=True)
+        self.assertEqual(self.history(), {mine: True, nobodys: True, theirs: True})

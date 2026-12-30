@@ -174,6 +174,7 @@ function cancelledBy({ cancelled_by, cancelled_at, reason }) {
 }
 
 function cancelError(status, data) {
+  if (status === 403 && data?.code === "not_yours") return data.detail;
   if (status === 403) return "You are signed out. Reload the page and sign in.";
   if (status === 409 && data?.detail) return data.detail;
   const reason = data?.reason ? [].concat(data.reason).join(" ") : "";
@@ -193,6 +194,10 @@ function restoreError(status, data) {
   if (status === 409 && detail) return detail;
   if (status === 403) return detail.startsWith("Only a supervisor") ? detail : "You are signed out. Reload the page and sign in.";
   return "Could not restore it. Close this window, open it again to see whether it was restored, then try again.";
+}
+
+function whoCanCancel(recorder) {
+  return `Only ${recorder ? `${recorder} or ` : ""}a supervisor can cancel this.`;
 }
 
 function suppliersError(status) {
@@ -248,6 +253,7 @@ if (typeof module !== "undefined") {
     recordedBy,
     cancelledBy,
     cancelError,
+    whoCanCancel,
     cancellationLines,
     restoreError,
     submissionIds,
@@ -556,8 +562,9 @@ if (typeof document !== "undefined") {
     li.append(element("p", "delivery-meta", `${new Date(delivery.received_at).toLocaleString()} · ${recordedBy(delivery.received_by)}`));
     if (delivery.supplier_note) li.append(element("p", "delivery-note", `Note to supplier: ${delivery.supplier_note}`));
     for (const line of cancellationLines(delivery.cancellations)) li.append(element("p", "delivery-note", line));
-    if (!delivery.cancellation) li.append(cancelControls(row, delivery));
-    else if (canRestore) li.append(restoreControls(row, delivery));
+    if (!delivery.cancellation) {
+      li.append(delivery.can_cancel ? cancelControls(row, delivery) : element("p", "delivery-meta", whoCanCancel(delivery.received_by)));
+    } else if (canRestore) li.append(restoreControls(row, delivery));
     return li;
   }
 

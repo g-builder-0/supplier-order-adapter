@@ -340,7 +340,7 @@ class CorrectDeliveryOnDeskTests(TestCase):
         self.assertIn('"Cancel this delivery"', script)
         self.assertIn('"delivery is-cancelled"', script)
         self.assertIn("cancellationLines(delivery.cancellations)", script)
-        self.assertIn("if (!delivery.cancellation) li.append(cancelControls(row, delivery));", script)
+        self.assertIn("delivery.can_cancel ? cancelControls(row, delivery)", script)
         self.assertIn(".is-cancelled", read_static("supplier_graph/demo.css"))
 
     def test_13_the_desk_updates_after_cancelling(self):
@@ -366,3 +366,12 @@ class RestoreDeliveryOnDeskTests(TestCase):
         handler = script[script.index("async function restoreDelivery") : script.index("function restoreControls")]
         self.assertIn('"X-CSRFToken": csrfToken()', handler)
         self.assertIn("changeApplied(row, data, request", handler)
+
+
+class OwnCancelOnDeskTests(TestCase):
+    """Case 6 of docs/slices/own_cancel_spec.md."""
+
+    def test_own_6_button_or_who_can(self):
+        script = read_static("supplier_graph/demo.js")
+        self.assertIn("delivery.can_cancel", script)
+        self.assertIn("whoCanCancel(delivery.received_by)", script)

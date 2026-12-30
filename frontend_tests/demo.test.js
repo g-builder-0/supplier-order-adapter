@@ -374,3 +374,12 @@ test("restore 8. the log words a restore as one", () => {
   };
   assert.strictEqual(desk().deliveryHeadline({ data }), "PO-1001 · A: 500 of 500 received (restored a delivery of 300)");
 });
+
+test("own 6. a refusal to cancel is not reported as being signed out", () => {
+  const { cancelError, whoCanCancel } = desk();
+  const detail = "Only the person who recorded this delivery, or a supervisor, can cancel it.";
+  assert.strictEqual(cancelError(403, { detail, code: "not_yours" }), detail);
+  assert.strictEqual(cancelError(403, { detail: "CSRF Failed" }), "You are signed out. Reload the page and sign in.");
+  assert.strictEqual(whoCanCancel("alex"), "Only alex or a supervisor can cancel this.");
+  assert.strictEqual(whoCanCancel(null), "Only a supervisor can cancel this.");
+});

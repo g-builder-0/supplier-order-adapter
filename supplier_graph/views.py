@@ -241,6 +241,15 @@ class DeliveryCancelView(APIView):
         serializer.is_valid(raise_exception=True)
         event = _delivery(pk)
         order_line = event.order_line
+        if not event.may_be_cancelled_by(request.user):
+            return Response(
+                {
+                    "detail": "Only the person who recorded this delivery, or a supervisor, can cancel it.",
+                    # Tells the desk this is not the 403 of an ended sign-in.
+                    "code": "not_yours",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         try:
             with transaction.atomic():

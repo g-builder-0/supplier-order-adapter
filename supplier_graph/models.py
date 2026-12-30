@@ -191,6 +191,13 @@ class ReceivingEvent(models.Model):
     def __str__(self):
         return f"{self.quantity} received on {self.order_line} ({self.condition})"
 
+    def may_be_cancelled_by(self, user):
+        """
+        Employees cancel only what they recorded; supervisors (staff) anyone's
+        (D-081). With no recorder on file, only a supervisor can (D-082).
+        """
+        return user.is_staff or self.received_by_id == user.pk
+
     @property
     def open_cancellation(self):
         """The cancellation that stops this delivery counting, if there is one."""
