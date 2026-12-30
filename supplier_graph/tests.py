@@ -1070,3 +1070,183 @@ class DoubleSubmitTests(SignedIn, APITestCase):
         with mock.patch("supplier_graph.views.update_order_status", side_effect=IntegrityError("other")):
             with self.assertRaises(IntegrityError):
                 self.send()
+
+
+class CorrectDeliveryTests(SignedIn, APITestCase):
+    """Cases 1-11 of docs/slices/correct_delivery_spec.md."""
+
+    def setUp(self):
+        super().setUp()
+        self.line = make_order_line(500)
+        Supplier.objects.update(webhook_url="http://127.0.0.1:9/hook/")
+        patcher = mock.patch("supplier_graph.views.dispatch_event", return_value="")
+        self.dispatch = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def receive(self, quantity, condition="good", **extra):
+        response = self.client.post(
+            "/api/receiving-events/",
+            {"order_line": self.line.pk, "quantity": quantity, "condition": condition, **extra},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        return response.data["receiving_event"]["id"]
+
+    def cancel(self, pk, reason="Counted the wrong pallet"):
+        return self.client.post(f"/api/receiving-events/{pk}/cancel/", {"reason": reason}, format="json")
+
+    def state(self):
+        self.line.refresh_from_db()
+        order = PurchaseOrder.objects.get(pk=self.line.purchase_order_id)
+        return (self.line.quantity_received, self.line.status, order.status)
+
+    def test_1_line_and_order_are_worked_out_again(self):
+        self.receive(200)
+        second = self.receive(300)
+        self.assertEqual(self.state(), (500, "received", "received"))
+        response = self.cancel(second)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.state(), (200, "partial", "partial"))
+        self.assertEqual(response.data["order_line"]["quantity_received"], 200)
+        self.assertEqual(response.data["order_line"]["status"], "partial")
+        self.assertEqual(response.data["purchase_order"]["status"], "partial")
+        self.assertEqual(ReceivingEvent.objects.get(pk=second).quantity, 300)
+
+    def check_example(self, deliveries, cancelled, expected):
+        ids = [self.receive(quantity, condition) for quantity, condition in deliveries]
+        for index in cancelled:
+            self.assertEqual(self.cancel(ids[index]).status_code, 200)
+        self.assertEqual(self.state(), expected)
+
+    def test_2_example_b_both_cancelled(self):
+        self.check_example([(200, "good"), (300, "good")], [1, 0], (0, "pending", "open"))
+
+    def test_2_example_c_damaged_cancelled(self):
+        self.check_example([(500, "good"), (200, "damaged")], [1], (500, "received", "received"))
+
+    def test_2_example_d_earlier_damage_flags_again(self):
+        self.check_example([(200, "good"), (50, "damaged"), (300, "good")], [2], (200, "flagged", "partial"))
+
+    def test_2_example_e_only_damage_left(self):
+        self.check_example([(200, "good"), (50, "damaged")], [0], (0, "flagged", "open"))
+
+    def test_2_units_with_no_delivery_behind_them_are_kept(self):
+        OrderLine.objects.filter(pk=self.line.pk).update(quantity_received=100)
+        self.check_example([(200, "good")], [0], (100, "partial", "partial"))
+
+    def test_2_a_line_lowered_in_admin_does_not_go_below_zero(self):
+        pk = self.receive(200)
+        OrderLine.objects.filter(pk=self.line.pk).update(quantity_received=50)
+        self.assertEqual(self.cancel(pk).status_code, 200)
+        self.assertEqual(self.state()[:2], (0, "pending"))
+
+    def test_3_reason_who_and_when_are_kept(self):
+        first = self.receive(200)
+        second = self.receive(300)
+        self.cancel(second, "  Typed 300 for 30  ")
+        deliveries = self.client.get(f"/api/demo/order-lines/{self.line.pk}/deliveries/").json()["deliveries"]
+        self.assertEqual([d["id"] for d in deliveries], [second, first])
+        cancellation = deliveries[0]["cancellation"]
+        self.assertEqual((cancellation["reason"], cancellation["cancelled_by"]), ("Typed 300 for 30", "clerk"))
+        self.assertTrue(cancellation["cancelled_at"])
+        self.assertIsNone(deliveries[1]["cancellation"])
+
+    def test_4_only_once(self):
+        self.receive(200)
+        second = self.receive(100)
+        self.cancel(second)
+        sent = self.dispatch.call_count
+        response = self.cancel(second)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["detail"], "This delivery is already cancelled.")
+        self.assertEqual(self.state()[0], 200)
+        self.assertEqual(self.dispatch.call_count, sent)
+        self.assertEqual(self.cancel(second + 999).status_code, 404)
+
+    def test_5_a_reason_is_required(self):
+        pk = self.receive(200)
+        for body in ({}, {"reason": "   "}, {"reason": "x" * 501}):
+            with self.subTest(body=body):
+                response = self.client.post(f"/api/receiving-events/{pk}/cancel/", body, format="json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("reason", response.data)
+        self.assertEqual(self.state()[0], 200)
+
+    def test_6_needs_a_login(self):
+        pk = self.receive(200)
+        self.client.logout()
+        self.assertEqual(self.cancel(pk).status_code, 403)
+        self.assertEqual(self.state()[0], 200)
+
+    def test_7_the_supplier_is_told(self):
+        self.receive(200)
+        second = self.receive(300, supplier_note="Left at dock")
+        self.dispatch.reset_mock()
+        self.cancel(second, "private remark")
+        self.dispatch.assert_called_once()
+        event_type, data = self.dispatch.call_args.args
+        self.assertEqual(event_type, "order_line.corrected")
+        self.assertEqual(
+            data,
+            {
+                "order_line_id": self.line.pk,
+                "purchase_order": "PO-TEST-1",
+                "sku": "TST-1",
+                "quantity_ordered": 500,
+                "quantity_received": 200,
+                "quantity_over": 0,
+                "status": "partial",
+                "receiving_event_id": second,
+                "condition": "good",
+                "cancelled_quantity": 300,
+            },
+        )
+        record = OutboundWebhook.objects.get(event_type="order_line.corrected")
+        self.assertEqual((record.data, record.status), (data, "delivered"))
+
+    def test_7_no_url_no_webhook(self):
+        Supplier.objects.update(webhook_url="")
+        pk = self.receive(200)
+        self.assertEqual(self.cancel(pk).status_code, 200)
+        self.assertFalse(OutboundWebhook.objects.exists())
+
+    def test_8_a_closed_order_stays_closed(self):
+        pk = self.receive(200)
+        for status in ("closed", "cancelled"):
+            with self.subTest(status=status):
+                PurchaseOrder.objects.update(status=status)
+                if status == "cancelled":
+                    pk = self.receive(10)
+                self.cancel(pk)
+                self.assertEqual(self.state()[2], status)
+
+    def test_9_a_repeat_says_it_was_cancelled(self):
+        key = "33333333-3333-4333-8333-333333333333"
+        pk = self.receive(200, submission_id=key)
+        body = {"order_line": self.line.pk, "quantity": 200, "condition": "good", "submission_id": key}
+        before = self.client.post("/api/receiving-events/", body, format="json")
+        self.assertNotIn("cancelled", before.data)
+        self.cancel(pk)
+        again = self.client.post("/api/receiving-events/", body, format="json")
+        self.assertEqual((again.status_code, again.data["duplicate"], again.data["cancelled"]), (200, True, True))
+        self.assertEqual(ReceivingEvent.objects.count(), 1)
+        self.assertEqual(self.state()[0], 0)
+
+    def test_10_all_or_nothing(self):
+        pk = self.receive(200)
+        with mock.patch("supplier_graph.views.update_order_status", side_effect=IntegrityError("other")):
+            with self.assertRaises(IntegrityError):
+                self.cancel(pk)
+        self.assertEqual(self.state()[:2], (200, "partial"))
+        self.assertEqual(self.cancel(pk).status_code, 200)
+
+    def test_11_admin_cannot_delete_a_delivery(self):
+        pk = self.receive(200)
+        User.objects.filter(username="clerk").update(is_staff=True, is_superuser=True)
+        response = self.client.post(f"/admin/supplier_graph/receivingevent/{pk}/delete/", {"post": "yes"})
+        self.assertEqual(response.status_code, 403)
+        self.client.post(
+            "/admin/supplier_graph/receivingevent/",
+            {"action": "delete_selected", "_selected_action": [pk], "post": "yes"},
+        )
+        self.assertTrue(ReceivingEvent.objects.filter(pk=pk).exists())

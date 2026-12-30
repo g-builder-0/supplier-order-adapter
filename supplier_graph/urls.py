@@ -8,6 +8,7 @@ from .demo_views import (
     WebhookReceiverView,
 )
 from .views import (
+    DeliveryCancelView,
     PartSuppliersView,
     ReceivingEventCreateView,
     SupplierCertificationsView,
@@ -15,6 +16,7 @@ from .views import (
 
 urlpatterns = [
     path("receiving-events/", ReceivingEventCreateView.as_view(), name="receiving-event-create"),
+    path("receiving-events/<int:pk>/cancel/", DeliveryCancelView.as_view(), name="receiving-event-cancel"),
     path("parts/<str:sku>/suppliers/", PartSuppliersView.as_view(), name="part-suppliers"),
     path("suppliers/<int:pk>/certifications/", SupplierCertificationsView.as_view(), name="supplier-certifications"),
     # Phase 6 demo-only endpoints -- not part of the real API surface.

@@ -1,5 +1,6 @@
 from django.db import IntegrityError, transaction
 from django.db.models import F
+from django.db.models.functions import Greatest
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
@@ -8,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
+    DeliveryCancellation,
     OrderLine,
     OutboundWebhook,
     Part,
@@ -17,6 +19,7 @@ from .models import (
 )
 from .order_status import update_order_status
 from .serializers import (
+    DeliveryCancelSerializer,
     OrderLineStatusSerializer,
     PartSupplierSerializer,
     ReceivingEventCreateSerializer,
@@ -84,7 +87,7 @@ class ReceivingEventCreateView(APIView):
         # outside transaction.atomic() -- this is a network call, and a
         # webhook subscriber being slow or down shouldn't hold the DB
         # transaction (or its locks) open while we wait on it.
-        self._dispatch_status_event(order_line, webhook)
+        _send(order_line, webhook)
 
         return Response(self._summary(event, order_line), status=status.HTTP_201_CREATED)
 
@@ -94,7 +97,7 @@ class ReceivingEventCreateView(APIView):
         if submission_id is None:
             return None
         return (
-            ReceivingEvent.objects.select_related("order_line__purchase_order", "received_by")
+            ReceivingEvent.objects.select_related("order_line__purchase_order", "received_by", "cancellation")
             .filter(submission_id=submission_id)
             .first()
         )
@@ -107,7 +110,10 @@ class ReceivingEventCreateView(APIView):
                 {"submission_id": ["This id was already used for a different delivery. Send a new one."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return Response({**self._summary(event, event.order_line), "duplicate": True})
+        answer = {**self._summary(event, event.order_line), "duplicate": True}
+        if hasattr(event, "cancellation"):
+            answer["cancelled"] = True
+        return Response(answer)
 
     @staticmethod
     def _summary(event: ReceivingEvent, order_line: OrderLine) -> dict:
@@ -168,40 +174,128 @@ class ReceivingEventCreateView(APIView):
         if event_type is None:
             return
 
-        # Only the supplier who holds this order is told about it (D-031).
-        supplier = order_line.purchase_order.supplier
-        data = {
-            "order_line_id": order_line.pk,
-            "purchase_order": order_line.purchase_order.po_number,
-            "sku": order_line.supplier_part.part.sku,
-            "quantity_ordered": order_line.quantity_ordered,
-            "quantity_received": order_line.quantity_received,
-            "quantity_over": order_line.quantity_over,
-            "status": order_line.status,
-            "receiving_event_id": event.pk,
-            "condition": event.condition,
-            "supplier_note": event.supplier_note,
-        }
-        record = None
-        if supplier.webhook_url:
-            record = OutboundWebhook.objects.create(supplier=supplier, event_type=event_type, data=data)
-        return event_type, data, record
+        return _queue(
+            order_line,
+            event_type,
+            {
+                **_line_figures(order_line),
+                "receiving_event_id": event.pk,
+                "condition": event.condition,
+                "supplier_note": event.supplier_note,
+            },
+        )
+
+
+def _line_figures(order_line: OrderLine) -> dict:
+    """Where the line stands now, as every order_line.* webhook states it."""
+    return {
+        "order_line_id": order_line.pk,
+        "purchase_order": order_line.purchase_order.po_number,
+        "sku": order_line.supplier_part.part.sku,
+        "quantity_ordered": order_line.quantity_ordered,
+        "quantity_received": order_line.quantity_received,
+        "quantity_over": order_line.quantity_over,
+        "status": order_line.status,
+    }
+
+
+def _queue(order_line: OrderLine, event_type: str, data: dict):
+    """Save a webhook as pending, to be sent once the transaction has committed."""
+    # Only the supplier who holds this order is told about it (D-031).
+    supplier = order_line.purchase_order.supplier
+    record = None
+    if supplier.webhook_url:
+        record = OutboundWebhook.objects.create(supplier=supplier, event_type=event_type, data=data)
+    return event_type, data, record
+
+
+def _send(order_line: OrderLine, webhook) -> None:
+    """Send what _queue saved, and note the result."""
+    if webhook is None:
+        return
+    event_type, data, record = webhook
+    supplier = order_line.purchase_order.supplier
+    # The retry loop may have taken it in the moment since the commit (D-046).
+    if record is not None and not claim(record):
+        return
+    error = dispatch_event(event_type, data, url=supplier.webhook_url, secret=supplier_secret(supplier.pk))
+    if record is not None:
+        record_result(record, error)
+
+
+class DeliveryCancelView(APIView):
+    """
+    POST /api/receiving-events/<pk>/cancel/
+
+    Cancels a delivery that was recorded wrongly. In one transaction: the
+    cancellation is saved, the line and purchase order are worked out again,
+    and the webhook telling the supplier is queued (D-069 to D-073).
+    """
+
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        serializer = DeliveryCancelSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        event = get_object_or_404(
+            ReceivingEvent.objects.select_related(
+                "order_line__purchase_order__supplier", "order_line__supplier_part__part", "received_by"
+            ),
+            pk=pk,
+        )
+        order_line = event.order_line
+
+        try:
+            with transaction.atomic():
+                DeliveryCancellation.objects.create(
+                    receiving_event=event, reason=serializer.validated_data["reason"], cancelled_by=request.user
+                )
+                self._take_back(order_line, event)
+                update_order_status(order_line.purchase_order)
+                webhook = _queue(
+                    order_line,
+                    "order_line.corrected",
+                    {
+                        **_line_figures(order_line),
+                        "receiving_event_id": event.pk,
+                        "condition": event.condition,
+                        "cancelled_quantity": event.quantity,
+                    },
+                )
+        except IntegrityError:
+            # One cancellation per delivery, however close together two requests arrive.
+            if not DeliveryCancellation.objects.filter(receiving_event=event).exists():
+                raise
+            return Response({"detail": "This delivery is already cancelled."}, status=status.HTTP_409_CONFLICT)
+
+        _send(order_line, webhook)
+        return Response(ReceivingEventCreateView._summary(event, order_line))
 
     @staticmethod
-    def _dispatch_status_event(order_line: OrderLine, webhook) -> None:
-        """Send what _queue_status_event built, and note the result."""
-        if webhook is None:
-            return
-        event_type, data, record = webhook
-        supplier = order_line.purchase_order.supplier
-        # The retry loop may have taken it in the moment since the commit (D-046).
-        if record is not None and not claim(record):
-            return
-        error = dispatch_event(
-            event_type, data, url=supplier.webhook_url, secret=supplier_secret(supplier.pk)
-        )
-        if record is not None:
-            record_result(record, error)
+    def _take_back(order_line: OrderLine, event: ReceivingEvent) -> None:
+        """
+        Work the line out as if this delivery had not been recorded (D-071).
+
+        Its good units are subtracted (never below zero), and the latest delivery
+        still standing decides whether the line is flagged, as in D-024.
+        """
+        if event.condition == ReceivingEvent.Condition.GOOD:
+            OrderLine.objects.filter(pk=order_line.pk).update(
+                quantity_received=Greatest(F("quantity_received") - event.quantity, 0)
+            )
+        order_line.refresh_from_db(fields=["quantity_received"])
+
+        latest = order_line.receiving_events.filter(cancellation__isnull=True).order_by("-received_at", "-id").first()
+        if latest is not None and latest.condition != ReceivingEvent.Condition.GOOD:
+            order_line.status = OrderLine.Status.FLAGGED
+        elif order_line.quantity_received == 0:
+            order_line.status = OrderLine.Status.PENDING
+        elif order_line.quantity_received >= order_line.quantity_ordered:
+            order_line.status = OrderLine.Status.RECEIVED
+        else:
+            order_line.status = OrderLine.Status.PARTIAL
+        order_line.save(update_fields=["status"])
 
 
 class PartSuppliersView(APIView):

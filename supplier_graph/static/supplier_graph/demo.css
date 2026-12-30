@@ -87,6 +87,17 @@ button.history { display: block; white-space: nowrap; }
 .delivery-head { display: flex; flex-wrap: wrap; gap: 0.6rem; justify-content: space-between; align-items: center; }
 .delivery-meta { font-size: 0.82rem; color: #4b5563; }
 .delivery .delivery-note { font-size: 0.9rem; margin-top: 0.3rem; }
+.badge-cancelled { color: #374151; background: #eceef3; }
+.delivery-head strong { margin-right: auto; }
+.is-cancelled .delivery-head strong { text-decoration: line-through; }
+.cancel button { font: inherit; font-size: 0.85rem; font-weight: 600; min-height: 2.75rem; margin-top: 0.5rem; padding: 0.3rem 0.8rem; border: 1px solid #c7d2fe; border-radius: 10px; cursor: pointer; color: #3730a3; background: #eef2ff; }
+.cancel button.cancel-confirm { color: #ffffff; background: #8f0000; border-color: #8f0000; }
+.cancel-form { display: flex; flex-wrap: wrap; gap: 0 0.6rem; margin-top: 0.5rem; }
+.cancel-form[hidden] { display: none; }
+.cancel-form label { flex-basis: 100%; font-size: 0.85rem; font-weight: 600; }
+.cancel-form input { display: block; box-sizing: border-box; width: 100%; font: inherit; font-weight: 400; min-height: 2.75rem; margin-top: 0.25rem; padding: 0.4rem 0.6rem; border: 1px solid #6b7280; border-radius: 10px; }
+.delivery .cancel-problem { flex-basis: 100%; color: #8f0000; font-size: 0.85rem; }
+.cancel-problem:empty { display: none; }
 .condition-good { color: #14602a; background: #dff3e2; }
 .condition-damaged, .condition-mismatched { color: #8f0000; background: #fde3e3; }
 

@@ -293,3 +293,51 @@ test("double submit 8. says a repeat was not counted again", () => {
     text: "This delivery was already recorded, so it was not counted again. Order line is Partially received: 200 of 500 received. If a second, separate delivery arrived, enter it again.",
   });
 });
+
+const desk = () => require("../supplier_graph/static/supplier_graph/demo.js");
+
+test("correct 9. a repeat of a cancelled delivery says so", () => {
+  const data = {
+    duplicate: true,
+    cancelled: true,
+    order_line: { quantity_received: 0, quantity_ordered: 500, status: "pending" },
+  };
+  assert.deepStrictEqual(desk().describeResult(200, data, LABELS), {
+    kind: "info",
+    text: "This delivery was recorded and then cancelled, so it was not counted again. If it did arrive, enter it again.",
+  });
+});
+
+test("correct 12. cancelled deliveries are left out of the totals", () => {
+  const deliveries = [
+    { condition: "good", quantity: 200, cancellation: null },
+    { condition: "good", quantity: 300, cancellation: { reason: "x" } },
+    { condition: "damaged", quantity: 5, cancellation: { reason: "x" } },
+  ];
+  assert.strictEqual(desk().deliveryTotals(deliveries), "Good: 200.");
+});
+
+test("correct 12. who cancelled, when and why", () => {
+  const at = "2026-12-30T10:00:00Z";
+  assert.strictEqual(
+    desk().cancelledBy({ cancelled_by: "clerk", cancelled_at: at, reason: "Typed 300 for 30" }),
+    `Cancelled by clerk, ${new Date(at).toLocaleString()}. Reason: Typed 300 for 30`,
+  );
+});
+
+test("correct 12. says why a cancellation failed", () => {
+  const { cancelError } = desk();
+  assert.strictEqual(cancelError(409, { detail: "This delivery is already cancelled." }), "This delivery is already cancelled.");
+  assert.strictEqual(cancelError(400, { reason: ["This field may not be blank."] }), "Say why you are cancelling it.");
+  assert.strictEqual(cancelError(400, { reason: ["Ensure this field has no more than 500 characters."] }), "Ensure this field has no more than 500 characters.");
+  assert.strictEqual(cancelError(403, null), "You are signed out. Reload the page and sign in.");
+  assert.strictEqual(cancelError(500, null), "Could not cancel it. Close this window, open it again to see whether it was cancelled, then try again.");
+});
+
+test("correct 14. the log words a correction as one", () => {
+  const data = {
+    purchase_order: "PO-1001", sku: "A", quantity_ordered: 500, quantity_received: 200,
+    quantity_over: 0, condition: "good", cancelled_quantity: 300,
+  };
+  assert.strictEqual(desk().deliveryHeadline({ data }), "PO-1001 · A: 200 of 500 received (cancelled a delivery of 300)");
+});

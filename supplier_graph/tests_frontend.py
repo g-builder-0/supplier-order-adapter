@@ -277,7 +277,7 @@ class SignedInDeskTests(SignedIn, TestCase):
         self.assertRegex(html, r'<form method="post" action="/logout/"[^>]*>\s*<input[^>]*name="csrfmiddlewaretoken"')
         # The script is not run here, so this only guards the wiring against being dropped.
         script = read_static("supplier_graph/demo.js")
-        self.assertEqual(script.count('"X-CSRFToken": csrfToken()'), 2)
+        self.assertEqual(script.count('"X-CSRFToken": csrfToken()'), 3)
 
 
 class DeliveryHistoryOnDeskTests(SignedIn, TestCase):
@@ -329,3 +329,24 @@ class DoubleSubmitOnDeskTests(SignedIn, TestCase):
         self.assertIn("ids.settle(details)", script)
         self.assertRegex(script, r'catch \(err\) \{\s*showMessage\("error", NO_ANSWER\);')
         self.assertIn('res.ok && data === null) showMessage("error", NO_ANSWER)', script)
+
+
+class CorrectDeliveryOnDeskTests(TestCase):
+    """Cases 12 and 13 of docs/slices/correct_delivery_spec.md."""
+
+    def test_12_the_window_can_cancel_and_marks_what_was_cancelled(self):
+        script = read_static("supplier_graph/demo.js")
+        self.assertIn("/api/receiving-events/${delivery.id}/cancel/", script)
+        self.assertIn('"Cancel this delivery"', script)
+        self.assertIn('"delivery is-cancelled"', script)
+        self.assertIn("cancelledBy(delivery.cancellation)", script)
+        self.assertIn("else li.append(cancelControls(row, delivery));", script)
+        self.assertIn(".is-cancelled", read_static("supplier_graph/demo.css"))
+
+    def test_13_the_desk_updates_after_cancelling(self):
+        script = read_static("supplier_graph/demo.js")
+        handler = script[script.index("async function cancelDelivery") : script.index("function deliveryEntry")]
+        for call in ("updateRow(row, data.order_line)", "updateOrderStatus(data.purchase_order)",
+                     "updateCounts()", "applyFilter()", "selectLine()", "showHistory(row)", "refreshLog()"):
+            self.assertIn(call, handler)
+        self.assertIn('"X-CSRFToken": csrfToken()', handler)

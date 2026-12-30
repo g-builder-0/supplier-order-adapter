@@ -190,3 +190,20 @@ class ReceivingEvent(models.Model):
 
     def __str__(self):
         return f"{self.quantity} received on {self.order_line} ({self.condition})"
+
+
+class DeliveryCancellation(models.Model):
+    """
+    A delivery recorded wrongly and taken back (D-069). The delivery itself is
+    left as it was (D-070); one that has a cancellation no longer counts.
+    """
+
+    receiving_event = models.OneToOneField(ReceivingEvent, on_delete=models.PROTECT, related_name="cancellation")
+    reason = models.CharField(max_length=500)
+    cancelled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="delivery_cancellations"
+    )
+    cancelled_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Cancelled: {self.receiving_event}"

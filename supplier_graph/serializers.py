@@ -25,6 +25,12 @@ class ReceivingEventCreateSerializer(serializers.ModelSerializer):
         return value
 
 
+class DeliveryCancelSerializer(serializers.Serializer):
+    """Why a delivery is being cancelled; blank does not count (D-072)."""
+
+    reason = serializers.CharField(max_length=500)
+
+
 class OrderLineStatusSerializer(serializers.ModelSerializer):
     """Read-only summary of an OrderLine's current state, returned after a receipt is recorded."""
 

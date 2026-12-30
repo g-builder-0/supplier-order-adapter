@@ -136,11 +136,13 @@ class DeliveryHistoryView(DeskAPIView):
 
     def get(self, request, pk):
         line = get_object_or_404(OrderLine, pk=pk)
-        events = line.receiving_events.select_related("received_by").order_by("-received_at", "-id")
+        events = line.receiving_events.select_related("received_by", "cancellation__cancelled_by").order_by("-received_at", "-id")
         return Response(
             {
                 "deliveries": [
                     {
+                        "id": event.pk,
+                        "cancellation": self._cancellation(event),
                         "received_at": event.received_at,
                         "quantity": event.quantity,
                         "condition": event.condition,
@@ -152,6 +154,18 @@ class DeliveryHistoryView(DeskAPIView):
                 ]
             }
         )
+
+    @staticmethod
+    def _cancellation(event):
+        """Who took this delivery back, when and why; None if it still counts."""
+        if not hasattr(event, "cancellation"):
+            return None
+        cancellation = event.cancellation
+        return {
+            "reason": cancellation.reason,
+            "cancelled_by": cancellation.cancelled_by.get_username(),
+            "cancelled_at": cancellation.cancelled_at,
+        }
 
 
 class DemoPageView(LoginRequiredMixin, TemplateView):

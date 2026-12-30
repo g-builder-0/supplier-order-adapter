@@ -4,6 +4,12 @@
 // textContent, never by parsing it as HTML, so a crafted payload cannot inject markup.
 
 function describeResult(status, data, labels) {
+  if (status === 200 && data && data.duplicate && data.cancelled) {
+    return {
+      kind: "info",
+      text: "This delivery was recorded and then cancelled, so it was not counted again. If it did arrive, enter it again.",
+    };
+  }
   if (status === 200 && data && data.duplicate) {
     const line = data.order_line;
     const label = labels[line.status] ?? line.status;
@@ -80,7 +86,8 @@ function deliveryHeadline(payload) {
   const data = payload && payload.data;
   if (!data || !data.purchase_order || !data.sku) return "";
   const over = data.quantity_over ? `, ${data.quantity_over} over` : "";
-  return `${data.purchase_order} · ${data.sku}: ${data.quantity_received} of ${data.quantity_ordered} received${over} (delivery: ${data.condition})`;
+  const what = data.cancelled_quantity ? `cancelled a delivery of ${data.cancelled_quantity}` : `delivery: ${data.condition}`;
+  return `${data.purchase_order} · ${data.sku}: ${data.quantity_received} of ${data.quantity_ordered} received${over} (${what})`;
 }
 
 function recipient(delivery) {
@@ -146,9 +153,10 @@ const CONDITION_NAMES = { good: "Good", damaged: "Damaged", mismatched: "Wrong i
 
 // Units by condition, so good units are not confused with everything that arrived (D-060).
 function deliveryTotals(deliveries) {
+  const standing = deliveries.filter((d) => !d.cancellation);
   return Object.entries(CONDITION_NAMES)
     .map(([condition, name]) => {
-      const units = deliveries.filter((d) => d.condition === condition).reduce((sum, d) => sum + d.quantity, 0);
+      const units = standing.filter((d) => d.condition === condition).reduce((sum, d) => sum + d.quantity, 0);
       return units ? `${name}: ${units}.` : "";
     })
     .filter(Boolean)
@@ -157,6 +165,18 @@ function deliveryTotals(deliveries) {
 
 function recordedBy(username) {
   return username ? `Recorded by ${username}` : "Recorded before sign-ins were required";
+}
+
+function cancelledBy({ cancelled_by, cancelled_at, reason }) {
+  return `Cancelled by ${cancelled_by}, ${new Date(cancelled_at).toLocaleString()}. Reason: ${reason}`;
+}
+
+function cancelError(status, data) {
+  if (status === 403) return "You are signed out. Reload the page and sign in.";
+  if (status === 409 && data?.detail) return data.detail;
+  const reason = data?.reason ? [].concat(data.reason).join(" ") : "";
+  if (status === 400 && reason) return /blank|required/.test(reason) ? "Say why you are cancelling it." : reason;
+  return "Could not cancel it. Close this window, open it again to see whether it was cancelled, then try again.";
 }
 
 function suppliersError(status) {
@@ -210,6 +230,8 @@ if (typeof module !== "undefined") {
     suppliersError,
     deliveryTotals,
     recordedBy,
+    cancelledBy,
+    cancelError,
     submissionIds,
   };
 }
@@ -401,14 +423,83 @@ if (typeof document !== "undefined") {
     row.querySelector(".no-history").hidden = count > 0;
   }
 
-  function deliveryEntry(delivery) {
-    const li = element("li", "delivery");
+  async function cancelDelivery(row, delivery, reason, button, problem) {
+    const request = historyRequest;
+    button.disabled = true;
+    problem.textContent = "";
+    let res = null;
+    let data = null;
+    try {
+      res = await fetch(`/api/receiving-events/${delivery.id}/cancel/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
+        body: JSON.stringify({ reason }),
+      });
+      data = await res.json();
+    } catch (err) {
+      data = null;
+    }
+    button.disabled = false;
+    if (!res?.ok || data === null) {
+      problem.textContent = cancelError(res?.status, data);
+      return;
+    }
+    updateRow(row, data.order_line);
+    updateOrderStatus(data.purchase_order);
+    updateCounts();
+    applyFilter();
+    selectLine();
+    refreshLog();
+    // The window may have been closed, or opened for another line, while this was in flight.
+    if (!historyDialog.open || request !== historyRequest) return;
+    await showHistory(row);
+    historyState.textContent = "Delivery cancelled.";
+    historyState.focus();
+  }
+
+  function cancelControls(row, delivery) {
+    const box = element("div", "cancel");
+    const open = element("button", "cancel-open", "Cancel this delivery");
+    open.type = "button";
+    const form = element("form", "cancel-form");
+    form.hidden = true;
+    const label = element("label", "", "Reason (kept here, not sent to the supplier)");
+    const input = element("input");
+    input.required = true;
+    input.maxLength = 500;
+    label.append(input);
+    const confirm = element("button", "cancel-confirm", "Cancel delivery");
+    const keep = element("button", "cancel-keep", "Keep it");
+    keep.type = "button";
+    const problem = element("p", "cancel-problem");
+    problem.setAttribute("role", "alert");
+    form.append(label, confirm, keep, problem);
+    const show = (asking) => {
+      form.hidden = !asking;
+      open.hidden = asking;
+      (asking ? input : open).focus();
+    };
+    open.addEventListener("click", () => show(true));
+    keep.addEventListener("click", () => show(false));
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      cancelDelivery(row, delivery, input.value, confirm, problem);
+    });
+    box.append(open, form);
+    return box;
+  }
+
+  function deliveryEntry(row, delivery) {
+    const li = element("li", delivery.cancellation ? "delivery is-cancelled" : "delivery");
     const head = element("p", "delivery-head");
     head.append(element("strong", "", `${delivery.quantity} ${delivery.quantity === 1 ? "unit" : "units"}`));
     head.append(element("span", "badge condition-" + delivery.condition, CONDITION_NAMES[delivery.condition]));
+    if (delivery.cancellation) head.append(element("span", "badge badge-cancelled", "Cancelled"));
     li.append(head);
     li.append(element("p", "delivery-meta", `${new Date(delivery.received_at).toLocaleString()} · ${recordedBy(delivery.received_by)}`));
     if (delivery.supplier_note) li.append(element("p", "delivery-note", `Note to supplier: ${delivery.supplier_note}`));
+    if (delivery.cancellation) li.append(element("p", "delivery-note", cancelledBy(delivery.cancellation)));
+    else li.append(cancelControls(row, delivery));
     return li;
   }
 
@@ -427,7 +518,7 @@ if (typeof document !== "undefined") {
       const { deliveries } = await res.json();
       if (request !== historyRequest) return;
       historyTotals.textContent = deliveryTotals(deliveries);
-      historyList.replaceChildren(...deliveries.map(deliveryEntry));
+      historyList.replaceChildren(...deliveries.map((delivery) => deliveryEntry(row, delivery)));
       historyState.textContent = deliveries.length ? "" : "No deliveries yet.";
     } catch (err) {
       if (request !== historyRequest) return;

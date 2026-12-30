@@ -57,3 +57,7 @@ class ReceivingEventAdmin(admin.ModelAdmin):
     def has_change_permission(self, request, obj=None):
         # Append-only: admin can view but never edit a receiving event.
         return False
+
+    def has_delete_permission(self, request, obj=None):
+        # Deleting here would leave the line's figures wrong; the desk cancels instead (D-075).
+        return False
