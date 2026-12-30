@@ -200,6 +200,19 @@ function whoCanCancel(recorder) {
   return `Only ${recorder ? `${recorder} or ` : ""}a supervisor can cancel this.`;
 }
 
+// What suppliers have not been told, and whether anything is still trying (D-090).
+function warningText({ given_up, waiting, suppliers, retrying }) {
+  const total = given_up + waiting;
+  if (total === 0) return "";
+  const names = suppliers.length > 1 ? `${suppliers.slice(0, -1).join(", ")} and ${suppliers.at(-1)}` : suppliers[0];
+  const parts = [`${names} ${suppliers.length > 1 ? "have" : "has"} not been told about ${total} ${total === 1 ? "change" : "changes"}.`];
+  if (given_up) parts.push(`${given_up} gave up and ${given_up === 1 ? "needs" : "need"} a person.`);
+  if (waiting) {
+    parts.push(retrying ? `${waiting} will be retried automatically.` : 'Automatic retries are not running: run "python manage.py retry_webhooks --watch", or use Resend.');
+  }
+  return parts.join(" ");
+}
+
 function suppliersError(status) {
   if (status === 403) return "You are signed out. Reload the page and sign in.";
   return "Could not load suppliers. Check the server is running, then close this and try again.";
@@ -254,6 +267,7 @@ if (typeof module !== "undefined") {
     cancelledBy,
     cancelError,
     whoCanCancel,
+    warningText,
     cancellationLines,
     restoreError,
     submissionIds,
@@ -824,8 +838,27 @@ if (typeof document !== "undefined") {
     if (focusedId) failedList.querySelector(`button[data-id="${focusedId}"]`)?.focus();
   }
 
+  const warningEl = document.getElementById("delivery-warning");
+  const warningTextEl = document.getElementById("delivery-warning-text");
+
+  async function refreshWarning() {
+    let text;
+    try {
+      const res = await fetch("/api/demo/delivery-warning/");
+      if (!res.ok) return; // The log below says why.
+      text = warningText(await res.json());
+    } catch (err) {
+      return;
+    }
+    // Written only when it changes, so it is announced once.
+    if (warningTextEl.textContent !== text) warningTextEl.textContent = text;
+    warningEl.hidden = text === "";
+  }
+
   refreshLog();
   refreshFailed();
+  refreshWarning();
+  setInterval(refreshWarning, 2000);
   setInterval(refreshLog, 2000);
   setInterval(refreshFailed, 2000);
 }

@@ -27,7 +27,12 @@ from .models import (
     WebhookDeliveryLog,
 )
 from .serializers import WebhookDeliveryLogSerializer
-from .webhooks import generate_signature, send_outbound, supplier_secret
+from .webhooks import (
+    generate_signature,
+    send_outbound,
+    supplier_secret,
+    undelivered_summary,
+)
 
 
 class DeskAPIView(APIView):
@@ -116,6 +121,13 @@ class FailedWebhookView(DeskAPIView):
                 for record in records
             ]
         )
+
+
+class DeliveryWarningView(DeskAPIView):
+    """GET /api/demo/delivery-warning/ -- what suppliers have not been told, for the desk's warning."""
+
+    def get(self, request):
+        return Response(undelivered_summary())
 
 
 class ResendWebhookView(DeskAPIView):

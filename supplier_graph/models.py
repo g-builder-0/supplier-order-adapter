@@ -137,6 +137,15 @@ class OutboundWebhook(models.Model):
         return f"{self.event_type} to {self.supplier} ({self.status})"
 
 
+class RetryHeartbeat(models.Model):
+    """The one row saying when `retry_webhooks --watch` last showed it was alive (D-091)."""
+
+    seen_at = models.DateTimeField()
+
+    def __str__(self):
+        return f"Retry loop seen at {self.seen_at:%H:%M:%S}"
+
+
 class WebhookDeliveryLog(models.Model):
     """
     Phase 6 demo-only record of a webhook delivery. Not a real delivery

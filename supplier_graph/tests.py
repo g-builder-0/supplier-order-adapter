@@ -34,6 +34,7 @@ from .models import (
     Part,
     PurchaseOrder,
     ReceivingEvent,
+    RetryHeartbeat,
     SignInAttempts,
     Supplier,
     SupplierPart,
@@ -1562,3 +1563,74 @@ class SignInLimitTests(TestCase):
             )
             self.assertEqual(response.status_code, 200)
         self.assert_signed_in(self.sign_in())
+
+
+class SupplierWarningTests(SignedIn, TestCase):
+    """Cases 1-5 of docs/slices/supplier_warning_spec.md."""
+
+    now = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+
+    def setUp(self):
+        super().setUp()
+        clock = mock.patch("django.utils.timezone.now", return_value=self.now)
+        self.clock = clock.start()
+        self.addCleanup(clock.stop)
+
+    def record(self, name, state, age=timedelta(hours=1), claimed=None):
+        supplier, _ = Supplier.objects.get_or_create(name=name, defaults={"webhook_url": "http://supplier.invalid/h"})
+        record = OutboundWebhook.objects.create(supplier=supplier, event_type="order_line.partial", data={})
+        OutboundWebhook.objects.filter(pk=record.pk).update(
+            status=state, created_at=self.now - age, claimed_at=None if claimed is None else self.now - claimed
+        )
+
+    def warning(self):
+        return self.client.get("/api/demo/delivery-warning/").json()
+
+    def test_warning_1_counts_what_did_not_arrive(self):
+        self.assertEqual(self.warning(), {"given_up": 0, "waiting": 0, "suppliers": [], "retrying": False})
+        self.record("Titan", "given_up")
+        self.record("Acme", "failed")
+        self.record("Acme", "failed")
+        self.record("Zed", "delivered")
+        self.assertEqual(
+            self.warning(), {"given_up": 1, "waiting": 2, "suppliers": ["Acme", "Titan"], "retrying": False}
+        )
+
+    def test_warning_2_unsent_and_interrupted(self):
+        self.record("Fresh", "pending", age=timedelta(seconds=59))
+        self.record("Busy", "sending", claimed=timedelta(seconds=59))
+        self.assertEqual(self.warning()["waiting"], 0)
+        self.record("Never", "pending", age=timedelta(seconds=60))
+        self.record("Stopped", "sending", claimed=timedelta(seconds=60))
+        self.assertEqual((self.warning()["waiting"], self.warning()["suppliers"]), (2, ["Never", "Stopped"]))
+
+    def test_warning_3_running_for_two_minutes_after_a_sign_of_life(self):
+        call_command("retry_webhooks", stdout=StringIO())
+        self.assertFalse(self.warning()["retrying"])
+        with mock.patch("time.sleep", side_effect=KeyboardInterrupt):
+            call_command("retry_webhooks", "--watch", stdout=StringIO())
+        self.clock.return_value = self.now + timedelta(seconds=119)
+        self.assertTrue(self.warning()["retrying"])
+        self.clock.return_value = self.now + timedelta(seconds=120)
+        self.assertFalse(self.warning()["retrying"])
+
+    def test_warning_4_a_slow_pass_still_counts(self):
+        self.record("Acme", "failed")
+        self.record("Acme", "failed")
+        seen = []
+
+        def slow(record, **kwargs):
+            seen.append(RetryHeartbeat.objects.get().seen_at)
+            self.clock.return_value += timedelta(seconds=100)
+            return ""
+
+        with (
+            mock.patch("supplier_graph.management.commands.retry_webhooks.send_outbound", side_effect=slow),
+            mock.patch("time.sleep", side_effect=KeyboardInterrupt),
+        ):
+            call_command("retry_webhooks", "--watch", stdout=StringIO())
+        self.assertEqual(seen, [self.now, self.now + timedelta(seconds=100)])
+
+    def test_warning_5_needs_a_login(self):
+        self.client.logout()
+        self.assertEqual(self.client.get("/api/demo/delivery-warning/").status_code, 403)

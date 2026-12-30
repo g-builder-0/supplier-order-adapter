@@ -135,6 +135,10 @@ button.receive:hover { color: #ffffff; background: #4338ca; }
 summary { cursor: pointer; margin-top: 0.4rem; font-size: 0.82rem; }
 pre.raw { font-family: ui-monospace, Consolas, monospace; font-size: 0.78rem; color: #172033; background: #f6f6f6; padding: 0.6rem; border-radius: 8px; margin: 0.4rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow-y: auto; }
 
+.delivery-warning { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: space-between; color: #8f0000; background: #fde3e3; border-left: 6px solid #8f0000; border-radius: 10px; padding: 0.8rem 1rem; margin-top: 1rem; }
+.delivery-warning[hidden] { display: none; }
+.delivery-warning p { margin: 0; font-weight: 700; color: #8f0000; background: #fde3e3; }
+.delivery-warning a { font-weight: 700; color: #8f0000; background: #fde3e3; }
 .failed { color: #8f0000; background: #fde3e3; border-radius: 10px; padding: 0.7rem 0.9rem; margin-bottom: 0.75rem; }
 .failed h3 { font-size: 0.95rem; margin: 0; }
 .failed ul { list-style: none; margin: 0; padding: 0; }

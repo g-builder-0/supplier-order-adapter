@@ -20,12 +20,16 @@ from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
+from .models import OutboundWebhook, RetryHeartbeat
+
 logger = logging.getLogger(__name__)
 
 # Waits after the 1st, 2nd, 3rd and every later failed attempt (D-044).
 BACKOFF = tuple(timedelta(seconds=seconds) for seconds in (30, 120, 600, 3600))
 GIVE_UP_AFTER = timedelta(hours=24)
 CLAIM_EXPIRES_AFTER = timedelta(seconds=60)
+# How long after its last sign of life the retry loop still counts as running (D-091).
+HEARTBEAT_STALE_AFTER = timedelta(minutes=2)
 # Answers that retrying will not fix (D-045).
 HOPELESS_STATUS_CODES = {400, 401, 403, 404, 410}
 
@@ -182,3 +186,33 @@ def send_outbound(record, *, manual=False, due_only=False):
         record.next_attempt_at = timezone.now() + BACKOFF[-1]
         record.save(update_fields=["status", "last_error", "next_attempt_at"])
     return error
+
+
+def record_heartbeat() -> None:
+    RetryHeartbeat.objects.update_or_create(pk=1, defaults={"seen_at": timezone.now()})
+
+
+def retries_running() -> bool:
+    return RetryHeartbeat.objects.filter(seen_at__gt=timezone.now() - HEARTBEAT_STALE_AFTER).exists()
+
+
+def undelivered_summary() -> dict:
+    """
+    What suppliers have not been told (D-090): given up, failed, never sent, or
+    stopped part-way through a send. One just queued or being sent is not counted.
+    """
+    Status = OutboundWebhook.Status
+    stale = timezone.now() - CLAIM_EXPIRES_AFTER
+    untold = OutboundWebhook.objects.filter(
+        Q(status__in=[Status.FAILED, Status.GIVEN_UP])
+        | Q(status=Status.PENDING, created_at__lte=stale)
+        | Q(status=Status.SENDING, claimed_at__lte=stale)
+    )
+    states = list(untold.values_list("status", "supplier__name"))
+    given_up = sum(state == Status.GIVEN_UP for state, _ in states)
+    return {
+        "given_up": given_up,
+        "waiting": len(states) - given_up,
+        "suppliers": sorted({name for _, name in states}),
+        "retrying": retries_running(),
+    }

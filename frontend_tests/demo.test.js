@@ -383,3 +383,24 @@ test("own 6. a refusal to cancel is not reported as being signed out", () => {
   assert.strictEqual(whoCanCancel("alex"), "Only alex or a supervisor can cancel this.");
   assert.strictEqual(whoCanCancel(null), "Only a supervisor can cancel this.");
 });
+
+test("warning 6. says who has not been told and what happens next", () => {
+  const { warningText } = desk();
+  assert.strictEqual(warningText({ given_up: 0, waiting: 0, suppliers: [], retrying: false }), "");
+  assert.strictEqual(
+    warningText({ given_up: 1, waiting: 1, suppliers: ["Acme"], retrying: true }),
+    "Acme has not been told about 2 changes. 1 gave up and needs a person. 1 will be retried automatically.",
+  );
+  assert.strictEqual(
+    warningText({ given_up: 0, waiting: 3, suppliers: ["Acme", "Titan"], retrying: false }),
+    'Acme and Titan have not been told about 3 changes. Automatic retries are not running: run "python manage.py retry_webhooks --watch", or use Resend.',
+  );
+  assert.strictEqual(
+    warningText({ given_up: 2, waiting: 0, suppliers: ["A", "B", "C"], retrying: false }),
+    "A, B and C have not been told about 2 changes. 2 gave up and need a person.",
+  );
+  assert.strictEqual(
+    warningText({ given_up: 1, waiting: 0, suppliers: ["Acme"], retrying: true }),
+    "Acme has not been told about 1 change. 1 gave up and needs a person.",
+  );
+});

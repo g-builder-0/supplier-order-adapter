@@ -4,7 +4,7 @@ import time
 from django.core.management.base import BaseCommand
 
 from supplier_graph.models import OutboundWebhook
-from supplier_graph.webhooks import send_outbound
+from supplier_graph.webhooks import record_heartbeat, send_outbound
 
 logger = logging.getLogger("supplier_graph.retry")
 
@@ -26,20 +26,24 @@ class Command(BaseCommand):
         try:
             while True:
                 try:
-                    self.run_pass(quiet=True)
+                    record_heartbeat()
+                    self.run_pass(quiet=True, watching=True)
                 except Exception:
                     logger.exception("retry pass failed")
                 time.sleep(WAIT_SECONDS)
         except KeyboardInterrupt:
             self.stdout.write("Stopped.")
 
-    def run_pass(self, quiet=False):
+    def run_pass(self, quiet=False, watching=False):
         records = OutboundWebhook.objects.exclude(
             status__in=[OutboundWebhook.Status.DELIVERED, OutboundWebhook.Status.GIVEN_UP]
         ).select_related("supplier")
         sent = delivered = 0
         for record in list(records):
             try:
+                if watching:
+                    # A long pass of slow sends must not look like a stopped loop (D-091).
+                    record_heartbeat()
                 error = send_outbound(record, due_only=True)
             except Exception:
                 logger.exception("retry of webhook %s failed", record.pk)

@@ -375,3 +375,17 @@ class OwnCancelOnDeskTests(TestCase):
         script = read_static("supplier_graph/demo.js")
         self.assertIn("delivery.can_cancel", script)
         self.assertIn("whoCanCancel(delivery.received_by)", script)
+
+
+class SupplierWarningOnDeskTests(SignedIn, TestCase):
+    """Case 7 of docs/slices/supplier_warning_spec.md."""
+
+    def test_warning_7_at_the_top_with_a_link_to_resend(self):
+        html = self.client.get("/demo/").content.decode()
+        self.assertRegex(html, r'<div role="status">\s*<div id="delivery-warning" class="delivery-warning" hidden>')
+        self.assertIn('href="#failed"', html)
+        self.assertLess(html.index('id="delivery-warning"'), html.index('class="tiles"'))
+        script = read_static("supplier_graph/demo.js")
+        self.assertIn('fetch("/api/demo/delivery-warning/")', script)
+        self.assertIn("setInterval(refreshWarning, 2000)", script)
+        self.assertIn('warningEl.hidden = text === "";', script)
