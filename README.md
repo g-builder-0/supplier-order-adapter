@@ -4,6 +4,12 @@ HackFW: MADE Challenge submission — **Supplier Relationship Management** track
 
 A Django REST Framework service that keeps a supplier graph, an order line's receiving status, and a webhook-driven status feed as one living system. A part can have several suppliers (different lead time, price, and certification level), and this makes that relationship queryable, keeps order-line state current as receiving events come in, and publishes status changes outward over a signed webhook — instead of three separate spreadsheets that drift out of sync.
 
+![The receiving desk](docs/screenshots/01-receiving-desk.jpg)
+
+![A delivery's audit trail, with restore](docs/screenshots/05-history-and-restore.jpg)
+
+[All screenshots](docs/screenshots/README.md) · [Domain primer](docs/domain_primer.md) · [Decision log](docs/decisions.md)
+
 ## What's here
 
 - **Knowledge graph** of suppliers, parts, and certifications — "who else can supply this part, and at what lead time/price/certification level" — answered with plain `select_related` queries (no N+1s; verified via Hunter trace, see below).

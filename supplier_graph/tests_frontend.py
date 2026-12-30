@@ -310,7 +310,7 @@ class DeliveryHistoryOnDeskTests(SignedIn, TestCase):
     def test_7_and_8_window_and_wiring(self):
         html = self.client.get("/demo/").content.decode()
         self.assertRegex(html, r'<dialog id="history-dialog" aria-labelledby="history-title">')
-        self.assertEqual(len(re.findall(r'<button value="close">Close</button>', html)), 2)
+        self.assertEqual(len(re.findall(r'<button value="close"(?: autofocus)?>Close</button>', html)), 2)
         # The script is not run here, so these only guard the wiring against being dropped.
         script = read_static("supplier_graph/demo.js")
         self.assertIn("historyDialog.showModal()", script)
@@ -389,3 +389,12 @@ class SupplierWarningOnDeskTests(SignedIn, TestCase):
         self.assertIn('fetch("/api/demo/delivery-warning/")', script)
         self.assertIn("setInterval(refreshWarning, 2000)", script)
         self.assertIn('warningEl.hidden = text === "";', script)
+
+
+class HistoryFocusTests(SignedIn, TestCase):
+    """Opening the history must not focus its empty status line, which draws a stray outline."""
+
+    def test_the_close_button_takes_focus(self):
+        html = self.client.get("/demo/").content.decode()
+        dialog = html[html.index('<dialog id="history-dialog"') :]
+        self.assertIn('<button value="close" autofocus>', dialog[: dialog.index("</dialog>")])
