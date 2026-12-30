@@ -318,3 +318,14 @@ class DeliveryHistoryOnDeskTests(SignedIn, TestCase):
         self.assertIn("setDeliveryCount(row, Number(row.dataset.deliveries) + 1)", script)
         self.assertIn("[hidden] { display: none !important; }", read_static("supplier_graph/demo.css"))
 
+
+class DoubleSubmitOnDeskTests(SignedIn, TestCase):
+    """Cases 7 and 8 of docs/slices/double_submit_spec.md."""
+
+    def test_7_and_8_wiring(self):
+        # The script is not run here, so this only guards the wiring against being dropped.
+        script = read_static("supplier_graph/demo.js")
+        self.assertIn("body.submission_id = ids.idFor(details)", script)
+        self.assertIn("ids.settle(details)", script)
+        self.assertRegex(script, r'catch \(err\) \{\s*showMessage\("error", NO_ANSWER\);')
+        self.assertIn('res.ok && data === null) showMessage("error", NO_ANSWER)', script)

@@ -266,3 +266,30 @@ test("read API login 5. the suppliers window says when the sign-in has ended", (
     "Could not load suppliers. Check the server is running, then close this and try again.",
   );
 });
+
+
+test("double submit 7. one id per delivery until the server answers", () => {
+  const { submissionIds } = require("../supplier_graph/static/supplier_graph/demo.js");
+  const ids = submissionIds();
+  const first = ids.idFor("200 good");
+  assert.match(first, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.strictEqual(ids.idFor("200 good"), first);
+  const other = ids.idFor("100 good");
+  assert.notStrictEqual(other, first);
+  assert.strictEqual(ids.idFor("200 good"), first);
+  ids.settle("200 good");
+  assert.notStrictEqual(ids.idFor("200 good"), first);
+  assert.strictEqual(ids.idFor("100 good"), other);
+});
+
+test("double submit 8. says a repeat was not counted again", () => {
+  const data = {
+    duplicate: true,
+    receiving_event: { quantity: 200, condition: "good" },
+    order_line: { quantity_received: 200, quantity_ordered: 500, status: "partial" },
+  };
+  assert.deepStrictEqual(describeResult(200, data, LABELS), {
+    kind: "info",
+    text: "This delivery was already recorded, so it was not counted again. Order line is Partially received: 200 of 500 received. If a second, separate delivery arrived, enter it again.",
+  });
+});

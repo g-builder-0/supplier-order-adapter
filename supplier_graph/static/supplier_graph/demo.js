@@ -4,6 +4,14 @@
 // textContent, never by parsing it as HTML, so a crafted payload cannot inject markup.
 
 function describeResult(status, data, labels) {
+  if (status === 200 && data && data.duplicate) {
+    const line = data.order_line;
+    const label = labels[line.status] ?? line.status;
+    return {
+      kind: "info",
+      text: `This delivery was already recorded, so it was not counted again. Order line is ${label}: ${line.quantity_received} of ${line.quantity_ordered} received. If a second, separate delivery arrived, enter it again.`,
+    };
+  }
   if (status === 201 && data && data.receiving_event && data.order_line) {
     const ev = data.receiving_event;
     const line = data.order_line;
@@ -156,6 +164,32 @@ function suppliersError(status) {
   return "Could not load suppliers. Check the server is running, then close this and try again.";
 }
 
+const NO_ANSWER =
+  "No answer from the server, so this may or may not have been recorded. Submit the same details again without reloading the page: it will not be counted twice.";
+
+// A version 4 UUID. crypto.randomUUID is missing on plain http away from localhost.
+function newSubmissionId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+// The same details keep the same id until the server has answered for them (D-068).
+function submissionIds() {
+  const unanswered = new Map();
+  return {
+    idFor(details) {
+      if (!unanswered.has(details)) unanswered.set(details, newSubmissionId());
+      return unanswered.get(details);
+    },
+    settle(details) {
+      unanswered.delete(details);
+    },
+  };
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     describeResult,
@@ -176,6 +210,7 @@ if (typeof module !== "undefined") {
     suppliersError,
     deliveryTotals,
     recordedBy,
+    submissionIds,
   };
 }
 
@@ -438,6 +473,8 @@ if (typeof document !== "undefined") {
   if (firstOpen) form.order_line.value = firstOpen.dataset.orderLineId;
   selectLine();
 
+  const ids = submissionIds();
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const body = {
@@ -456,6 +493,8 @@ if (typeof document !== "undefined") {
       return;
     }
 
+    const details = JSON.stringify(body);
+    body.submission_id = ids.idFor(details);
     submitButton.disabled = true;
     showMessage("info", "Submitting…");
     document.getElementById("failed-status").textContent = "";
@@ -473,9 +512,13 @@ if (typeof document !== "undefined") {
         data = null;
       }
       const result = describeResult(res.status, data, STATUS_LABELS);
-      showMessage(result.kind, result.text, res.status, data === null ? undefined : data);
+      // A success whose body was cut off is no answer either.
+      if (res.ok && data === null) showMessage("error", NO_ANSWER);
+      else showMessage(result.kind, result.text, res.status, data === null ? undefined : data);
+      // Recorded or refused: the next submission of these details is a new delivery.
+      if ((res.ok && data !== null) || res.status === 400) ids.settle(details);
 
-      if (res.ok) {
+      if (res.ok && data !== null) {
         const row = rows.find((r) => r.dataset.orderLineId === String(body.order_line));
         if (row) {
           updateRow(row, data.order_line);
@@ -488,7 +531,7 @@ if (typeof document !== "undefined") {
         }
       }
     } catch (err) {
-      showMessage("error", "Could not reach the server. Check that it is running, then try again.");
+      showMessage("error", NO_ANSWER);
     } finally {
       submitButton.disabled = false;
     }

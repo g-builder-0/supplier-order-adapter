@@ -6,14 +6,18 @@ from .models import OrderLine, ReceivingEvent, SupplierPart, WebhookDeliveryLog
 class ReceivingEventCreateSerializer(serializers.ModelSerializer):
     """
     Validates the inbound receipt. Deliberately only exposes the fields a
-    caller should be supplying — order_line, quantity, condition, supplier_note.
+    caller should be supplying — order_line, quantity, condition, supplier_note,
+    and an optional one-off submission_id.
     quantity_received / status updates on OrderLine are not writable here;
     those are derived, inside the view, from accepted ReceivingEvents only.
     """
 
+    # Declared here so that a repeat reaches the view instead of failing as "not unique" (D-066).
+    submission_id = serializers.UUIDField(required=False)
+
     class Meta:
         model = ReceivingEvent
-        fields = ["order_line", "quantity", "condition", "supplier_note"]
+        fields = ["order_line", "quantity", "condition", "supplier_note", "submission_id"]
 
     def validate_quantity(self, value):
         if value <= 0:

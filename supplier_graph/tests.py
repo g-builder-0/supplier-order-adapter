@@ -19,7 +19,7 @@ from unittest import mock
 import requests
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.db import connection
+from django.db import IntegrityError, connection
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -999,3 +999,74 @@ class DeliveryHistoryTests(SignedIn, APITestCase):
     def test_4_needs_a_login(self):
         self.client.logout()
         self.assertEqual(self.client.get(self.url(self.line.pk)).status_code, 403)
+
+
+class DoubleSubmitTests(SignedIn, APITestCase):
+    """Cases 1-5 of docs/slices/double_submit_spec.md."""
+
+    A = "11111111-1111-4111-8111-111111111111"
+    B = "22222222-2222-4222-8222-222222222222"
+
+    def setUp(self):
+        super().setUp()
+        self.line = make_order_line(500)
+        Supplier.objects.update(webhook_url="http://127.0.0.1:9/hook/")
+        patcher = mock.patch("supplier_graph.views.dispatch_event", return_value="")
+        self.dispatch = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def send(self, submission_id=None, quantity=200):
+        body = {"order_line": self.line.pk, "quantity": quantity, "condition": "good"}
+        if submission_id:
+            body["submission_id"] = submission_id
+        return self.client.post("/api/receiving-events/", body, format="json")
+
+    def assert_recorded(self, units, entries):
+        self.line.refresh_from_db()
+        self.assertEqual(self.line.quantity_received, units)
+        self.assertEqual(ReceivingEvent.objects.count(), entries)
+        self.assertEqual(OutboundWebhook.objects.count(), entries)
+        self.assertEqual(self.dispatch.call_count, entries)
+
+    def test_1_a_repeat_changes_nothing(self):
+        first = self.send(self.A)
+        again = self.send(self.A)
+        self.assertEqual((first.status_code, again.status_code), (201, 200))
+        self.assertTrue(again.data["duplicate"])
+        self.assertEqual(again.data["receiving_event"]["id"], first.data["receiving_event"]["id"])
+        self.assertEqual(again.data["order_line"]["quantity_received"], 200)
+        self.assertEqual(again.data["purchase_order"]["status"], "partial")
+        self.assert_recorded(200, 1)
+
+    def test_2_a_new_id_is_a_new_delivery(self):
+        self.send(self.A)
+        self.assertEqual(self.send(self.B).status_code, 201)
+        self.assert_recorded(400, 2)
+
+    def test_3_without_an_id_each_is_counted(self):
+        self.send()
+        self.assertEqual(self.send().status_code, 201)
+        self.assert_recorded(400, 2)
+
+    def test_4_an_id_reused_for_other_details_is_refused(self):
+        self.send(self.A)
+        response = self.send(self.A, quantity=100)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("submission_id", response.data)
+        self.assert_recorded(200, 1)
+
+    def test_5_the_id_must_be_a_uuid(self):
+        self.assertEqual(self.send("twice").status_code, 400)
+        self.assert_recorded(0, 0)
+
+    def test_1_the_repeat_answers_with_its_own_delivery(self):
+        self.send(self.A, quantity=100)
+        second = self.send(self.B)
+        again = self.send(self.B)
+        self.assertEqual(again.data["receiving_event"]["id"], second.data["receiving_event"]["id"])
+
+    def test_3_other_database_errors_are_not_taken_for_repeats(self):
+        self.send()
+        with mock.patch("supplier_graph.views.update_order_status", side_effect=IntegrityError("other")):
+            with self.assertRaises(IntegrityError):
+                self.send()

@@ -76,7 +76,7 @@ python manage.py makemigrations --check --dry-run
 
 | Method & path | What it does |
 |---|---|
-| `POST /api/receiving-events/` | Signed in, with CSRF token. Record a receiving event against an order line, saved with your account; recomputes that line's status and dispatches a signed webhook. |
+| `POST /api/receiving-events/` | Signed in, with CSRF token. Record a receiving event against an order line, saved with your account; recomputes that line's status and dispatches a signed webhook. Send an optional `submission_id` (a UUID) to have a repeat answered with `"duplicate": true` instead of counted again. |
 | `GET /api/parts/<sku>/suppliers/` | Signed in. Every supplier for a given part, with lead time, certification level, and price — "who else could supply this." |
 | `GET /api/suppliers/<pk>/certifications/` | Signed in. Every part a given supplier is certified/able to provide. |
 | `GET /api/demo/failed-webhooks/` | Webhooks not yet delivered (demo-only, signed in). |
@@ -101,7 +101,7 @@ Each phase was built, then traced end-to-end with [Hunter](https://github.com/io
 - The demo page's DOM wiring (`demo.js`) is not run by any automated browser test; its pure helpers are unit-tested with Node, the page's colours and markup are checked from the rendered HTML and static files, and the wiring was checked by hand in a browser.
 - Only good units count as received. A damaged or mismatched delivery marks the line `flagged` until a later good delivery sets it to `partial` or `received`; returns, replacements and credits are not tracked. Lines recorded before this rule are not recalculated.
 - Over-delivery has no tolerance setting, and keeping, returning or paying for extras is not tracked. The warning is only on the demo page (the API accepts over-delivery without one), and it uses the quantities the page last showed, so a delivery recorded elsewhere since it loaded is not counted.
-- The same delivery submitted twice is counted twice.
+- A repeat is recognised only by its `submission_id`: the desk keeps it while the server has not answered, but forgets it if the page is reloaded, callers that send none are not protected, and two people entering the same delivery still count it twice.
 - Automatic retries run only while `retry_webhooks --watch` is running; nothing starts it or alerts anyone when it gives up. A resent event carries the figures from when it was made, so it can arrive after a newer one, and a webhook can arrive twice; a receiver can order or de-duplicate by `receiving_event_id`.
 - One supplier's secret cannot be changed on its own (changing `WEBHOOK_SECRET` changes all of them), and there is no page or command to hand a supplier their secret.
 - `seed_demo_data` prints a `→` character and fails if the console encoding cannot show it (for example output piped on Windows). It works in a normal PowerShell window.

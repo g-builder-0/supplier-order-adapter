@@ -1,4 +1,4 @@
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -45,6 +45,9 @@ class ReceivingEventCreateView(APIView):
     status/quantity update intentionally happens here rather than via a
     signal, so the transaction boundary is explicit and visible rather
     than implicit in a receiver function elsewhere.
+
+    A repeat of a submission_id records nothing and answers with the
+    delivery already saved (D-065, D-066).
     """
 
     # Signed-in people only. Session login also means the CSRF token is checked (D-054).
@@ -55,17 +58,27 @@ class ReceivingEventCreateView(APIView):
         serializer = ReceivingEventCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
+        details = serializer.validated_data
+        submission_id = details.get("submission_id")
+
         order_line = get_object_or_404(
             OrderLine.objects.select_related("purchase_order__supplier", "supplier_part__part"),
-            pk=serializer.validated_data["order_line"].pk,
+            pk=details["order_line"].pk,
         )
 
-        with transaction.atomic():
-            event = serializer.save(received_by=request.user)
-            self._apply_receipt(order_line, event)
-            order = order_line.purchase_order
-            update_order_status(order)
-            webhook = self._queue_status_event(order_line, event)
+        try:
+            with transaction.atomic():
+                event = serializer.save(received_by=request.user)
+                self._apply_receipt(order_line, event)
+                order = order_line.purchase_order
+                update_order_status(order)
+                webhook = self._queue_status_event(order_line, event)
+        except IntegrityError:
+            # The unique id refuses a repeat, however close together the two copies arrive.
+            recorded = self._recorded(submission_id)
+            if recorded is None:
+                raise
+            return self._repeat(recorded, details)
 
         # Fired after the transaction above has committed, deliberately
         # outside transaction.atomic() -- this is a network call, and a
@@ -73,18 +86,41 @@ class ReceivingEventCreateView(APIView):
         # transaction (or its locks) open while we wait on it.
         self._dispatch_status_event(order_line, webhook)
 
-        return Response(
-            {
-                "receiving_event": ReceivingEventSerializer(event).data,
-                "order_line": OrderLineStatusSerializer(order_line).data,
-                "purchase_order": {
-                    "po_number": order.po_number,
-                    "status": order.status,
-                    "status_display": order.get_status_display(),
-                },
-            },
-            status=status.HTTP_201_CREATED,
+        return Response(self._summary(event, order_line), status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def _recorded(submission_id):
+        """The delivery already saved under this id, if there is one."""
+        if submission_id is None:
+            return None
+        return (
+            ReceivingEvent.objects.select_related("order_line__purchase_order", "received_by")
+            .filter(submission_id=submission_id)
+            .first()
         )
+
+    def _repeat(self, event, details):
+        """Answer a repeat; refuse an id that was used for a different delivery."""
+        sent = (details["order_line"].pk, details["quantity"], details.get("condition", "good"), details.get("supplier_note", ""))
+        if sent != (event.order_line_id, event.quantity, event.condition, event.supplier_note):
+            return Response(
+                {"submission_id": ["This id was already used for a different delivery. Send a new one."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response({**self._summary(event, event.order_line), "duplicate": True})
+
+    @staticmethod
+    def _summary(event: ReceivingEvent, order_line: OrderLine) -> dict:
+        order = order_line.purchase_order
+        return {
+            "receiving_event": ReceivingEventSerializer(event).data,
+            "order_line": OrderLineStatusSerializer(order_line).data,
+            "purchase_order": {
+                "po_number": order.po_number,
+                "status": order.status,
+                "status_display": order.get_status_display(),
+            },
+        }
 
     @staticmethod
     def _apply_receipt(order_line: OrderLine, event: ReceivingEvent) -> None:
