@@ -60,15 +60,19 @@
         <td data-label="Part">
           <span class="part-name">{{ line.supplier_part.part.name }}</span>
           <span class="part-meta">{{ line.purchase_order.po_number }} · {{ line.supplier_part.part.sku }} · {{ line.supplier_part.supplier.name }}</span>
+          <div class="line-extra">
           <span class="part-meta">Order: <span class="order-status">{{ line.purchase_order.get_status_display }}</span></span>
           {% if line.other_suppliers %}<button type="button" class="others" aria-haspopup="dialog" aria-label="Who else supplies {{ line.supplier_part.part.name }}? {{ line.other_suppliers }} other{{ line.other_suppliers|pluralize }}">Who else supplies this? ({{ line.other_suppliers }})</button>{% else %}<span class="part-meta">No other supplier on file</span>{% endif %}
+          </div>
         </td>
         <td data-label="Progress">
           <progress value="{{ line.quantity_received }}" max="{{ line.quantity_ordered }}" aria-label="Units received"></progress>
+          <div class="progress-line">
           <span class="part-meta"><span class="qty-received">{{ line.quantity_received }}</span> of {{ line.quantity_ordered }}</span>
           {% if line.quantity_over %}<span class="over-mark">{{ line.quantity_over }} over</span>{% else %}<span class="over-mark" hidden></span>{% endif %}
           <button type="button" class="history" aria-haspopup="dialog" aria-label="Delivery history of {{ line.purchase_order.po_number }} {{ line.supplier_part.part.sku }}: {{ line.delivery_count }}"{% if not line.delivery_count %} hidden{% endif %}>Delivery history ({{ line.delivery_count }})</button>
           <span class="part-meta no-history"{% if line.delivery_count %} hidden{% endif %}>No deliveries yet</span>
+          </div>
         </td>
         <td data-label="Status"><span class="badge line-status status-{{ line.status }}">{{ line.get_status_display }}</span></td>
         <td><button type="button" class="receive" aria-label="Receive {{ line.purchase_order.po_number }} {{ line.supplier_part.part.sku }}">Receive</button></td>

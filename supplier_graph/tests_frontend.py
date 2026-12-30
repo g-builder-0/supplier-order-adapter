@@ -398,3 +398,64 @@ class HistoryFocusTests(SignedIn, TestCase):
         html = self.client.get("/demo/").content.decode()
         dialog = html[html.index('<dialog id="history-dialog"') :]
         self.assertIn('<button value="close" autofocus>', dialog[: dialog.index("</dialog>")])
+
+
+class CompactDeskTests(SignedIn, TestCase):
+    """Cases 2 to 4 of docs/slices/compact_desk_spec.md. Cases 1 and 5 are measured in a browser."""
+
+    def setUp(self):
+        super().setUp()
+        supplier = Supplier.objects.create(name="Acme")
+        part = Part.objects.create(sku="SKU-1", name="Bolt")
+        link = SupplierPart.objects.create(supplier=supplier, part=part, lead_time_days=1)
+        order = PurchaseOrder.objects.create(po_number="PO-1", supplier=supplier)
+        OrderLine.objects.create(purchase_order=order, supplier_part=link, quantity_ordered=5)
+
+    def block(self, name):
+        html = self.client.get("/demo/").content.decode()
+        match = re.search(rf'<div class="{name}">(.*?)</div>', html, re.DOTALL)
+        self.assertIsNotNone(match, name)
+        return match.group(1)
+
+    def test_2_order_status_and_suppliers_share_a_row(self):
+        block = self.block("line-extra")
+        self.assertIn('class="order-status"', block)
+        self.assertIn("No other supplier on file", block)
+
+    def test_3_count_and_history_share_a_row(self):
+        block = self.block("progress-line")
+        self.assertIn('class="qty-received"', block)
+        self.assertIn('class="history"', block)
+
+    def test_4_row_buttons_are_big_enough_to_hit(self):
+        css = read_static("supplier_graph/demo.css")
+        rule = r"button\.others, button\.history \{[^}]*?min-height: ([\d.]+)rem"
+        desk, phone = (float(value) * 16 for value in re.findall(rule, css))
+        self.assertGreaterEqual(desk, 24)
+        self.assertGreaterEqual(phone, 44)
+
+
+class MessagesInViewTests(TestCase):
+    """docs/slices/messages_in_view_spec.md. These guard the wiring; positions are measured in a browser."""
+
+    def setUp(self):
+        self.script = read_static("supplier_graph/demo.js")
+        self.css = read_static("supplier_graph/demo.css")
+
+    def function(self, name):
+        start = self.script.index(f"function {name}(")
+        return self.script[start : self.script.index("\n  }", start)]
+
+    def test_1_submit_result_is_scrolled_into_view(self):
+        self.assertIn('messageEl.scrollIntoView({ block: "nearest" })', self.function("showMessage"))
+
+    def test_2_and_3_cancel_and_restore_errors_are_scrolled_into_view(self):
+        self.assertIn('problem.scrollIntoView({ block: "nearest" })', self.function("showProblem"))
+        self.assertIn("showProblem(problem, cancelError(", self.function("cancelDelivery"))
+        self.assertIn("showProblem(problem, restoreError(", self.function("restoreDelivery"))
+
+    def test_2_and_3_errors_stop_above_the_close_bar(self):
+        margin = re.search(r"\.delivery \.cancel-problem \{[^}]*scroll-margin-bottom: ([\d.]+)rem", self.css)
+        # The bar is a 2.75rem button with 0.75rem above and below it.
+        self.assertIsNotNone(margin)
+        self.assertGreaterEqual(float(margin.group(1)), 4.25)

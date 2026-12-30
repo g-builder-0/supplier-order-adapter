@@ -307,6 +307,8 @@ if (typeof document !== "undefined") {
       details.append(element("pre", "raw", rawStatus + "\n" + JSON.stringify(rawData, null, 2)));
       messageEl.append(details);
     }
+    // The panel or the page may have to scroll, or the answer lands off screen.
+    messageEl.scrollIntoView({ block: "nearest" });
   }
 
   const rows = [...document.querySelectorAll("#order-lines tbody tr")];
@@ -461,6 +463,11 @@ if (typeof document !== "undefined") {
     row.querySelector(".no-history").hidden = count > 0;
   }
 
+  function showProblem(problem, text) {
+    problem.textContent = text;
+    problem.scrollIntoView({ block: "nearest" });
+  }
+
   async function cancelDelivery(row, delivery, reason, button, problem) {
     const request = historyRequest;
     button.disabled = true;
@@ -479,7 +486,7 @@ if (typeof document !== "undefined") {
     }
     button.disabled = false;
     if (!res?.ok || data === null) {
-      problem.textContent = cancelError(res?.status, data);
+      showProblem(problem, cancelError(res?.status, data));
       return;
     }
     await changeApplied(row, data, request, "Delivery cancelled.");
@@ -517,7 +524,7 @@ if (typeof document !== "undefined") {
     }
     button.disabled = false;
     if (!res?.ok || data === null) {
-      problem.textContent = restoreError(res?.status, data);
+      showProblem(problem, restoreError(res?.status, data));
       return;
     }
     await changeApplied(row, data, request, "Delivery restored.");
