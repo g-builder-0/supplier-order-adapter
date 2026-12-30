@@ -2,6 +2,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.db.models.functions import Greatest
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import IsAuthenticated
@@ -97,7 +98,7 @@ class ReceivingEventCreateView(APIView):
         if submission_id is None:
             return None
         return (
-            ReceivingEvent.objects.select_related("order_line__purchase_order", "received_by", "cancellation")
+            ReceivingEvent.objects.select_related("order_line__purchase_order", "received_by")
             .filter(submission_id=submission_id)
             .first()
         )
@@ -111,7 +112,7 @@ class ReceivingEventCreateView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         answer = {**self._summary(event, event.order_line), "duplicate": True}
-        if hasattr(event, "cancellation"):
+        if event.open_cancellation is not None:
             answer["cancelled"] = True
         return Response(answer)
 
@@ -238,34 +239,20 @@ class DeliveryCancelView(APIView):
     def post(self, request, pk):
         serializer = DeliveryCancelSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        event = get_object_or_404(
-            ReceivingEvent.objects.select_related(
-                "order_line__purchase_order__supplier", "order_line__supplier_part__part", "received_by"
-            ),
-            pk=pk,
-        )
+        event = _delivery(pk)
         order_line = event.order_line
 
         try:
             with transaction.atomic():
-                DeliveryCancellation.objects.create(
+                cancellation = DeliveryCancellation.objects.create(
                     receiving_event=event, reason=serializer.validated_data["reason"], cancelled_by=request.user
                 )
                 self._take_back(order_line, event)
                 update_order_status(order_line.purchase_order)
-                webhook = _queue(
-                    order_line,
-                    "order_line.corrected",
-                    {
-                        **_line_figures(order_line),
-                        "receiving_event_id": event.pk,
-                        "condition": event.condition,
-                        "cancelled_quantity": event.quantity,
-                    },
-                )
+                webhook = _queue_correction(order_line, event, cancellation.pk, "cancelled_quantity")
         except IntegrityError:
             # One cancellation per delivery, however close together two requests arrive.
-            if not DeliveryCancellation.objects.filter(receiving_event=event).exists():
+            if not DeliveryCancellation.objects.filter(receiving_event=event, restored_at__isnull=True).exists():
                 raise
             return Response({"detail": "This delivery is already cancelled."}, status=status.HTTP_409_CONFLICT)
 
@@ -277,25 +264,98 @@ class DeliveryCancelView(APIView):
         """
         Work the line out as if this delivery had not been recorded (D-071).
 
-        Its good units are subtracted (never below zero), and the latest delivery
-        still standing decides whether the line is flagged, as in D-024.
+        Its good units are subtracted (never below zero).
         """
         if event.condition == ReceivingEvent.Condition.GOOD:
             OrderLine.objects.filter(pk=order_line.pk).update(
                 quantity_received=Greatest(F("quantity_received") - event.quantity, 0)
             )
         order_line.refresh_from_db(fields=["quantity_received"])
+        _settle_status(order_line)
 
-        latest = order_line.receiving_events.filter(cancellation__isnull=True).order_by("-received_at", "-id").first()
-        if latest is not None and latest.condition != ReceivingEvent.Condition.GOOD:
-            order_line.status = OrderLine.Status.FLAGGED
-        elif order_line.quantity_received == 0:
-            order_line.status = OrderLine.Status.PENDING
-        elif order_line.quantity_received >= order_line.quantity_ordered:
-            order_line.status = OrderLine.Status.RECEIVED
-        else:
-            order_line.status = OrderLine.Status.PARTIAL
-        order_line.save(update_fields=["status"])
+
+class DeliveryRestoreView(APIView):
+    """
+    POST /api/receiving-events/<pk>/restore/
+
+    A supervisor undoes a cancellation (D-077, D-078). The cancellation stays
+    on record, marked with who restored it and when (D-079).
+    """
+
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        if not request.user.is_staff:
+            return Response(
+                {"detail": "Only a supervisor can restore a cancelled delivery."}, status=status.HTTP_403_FORBIDDEN
+            )
+        event = _delivery(pk)
+        order_line = event.order_line
+
+        with transaction.atomic():
+            cancellation = event.cancellations.filter(restored_at__isnull=True).first()
+            # One conditional update, so that two restores cannot both count the units.
+            restored = cancellation is not None and DeliveryCancellation.objects.filter(
+                pk=cancellation.pk, restored_at__isnull=True
+            ).update(restored_at=timezone.now(), restored_by=request.user)
+            if not restored:
+                return Response({"detail": "This delivery is not cancelled."}, status=status.HTTP_409_CONFLICT)
+            if event.condition == ReceivingEvent.Condition.GOOD:
+                OrderLine.objects.filter(pk=order_line.pk).update(
+                    quantity_received=F("quantity_received") + event.quantity
+                )
+            order_line.refresh_from_db(fields=["quantity_received"])
+            _settle_status(order_line)
+            update_order_status(order_line.purchase_order)
+            webhook = _queue_correction(order_line, event, cancellation.pk, "restored_quantity")
+
+        _send(order_line, webhook)
+        return Response(ReceivingEventCreateView._summary(event, order_line))
+
+
+def _delivery(pk) -> ReceivingEvent:
+    return get_object_or_404(
+        ReceivingEvent.objects.select_related(
+            "order_line__purchase_order__supplier", "order_line__supplier_part__part", "received_by"
+        ),
+        pk=pk,
+    )
+
+
+def _settle_status(order_line: OrderLine) -> None:
+    """
+    Set a corrected line's status (D-071): the latest delivery still standing
+    decides whether it is flagged, as in D-024, and otherwise the units do.
+    """
+    standing = order_line.receiving_events.exclude(
+        pk__in=DeliveryCancellation.objects.filter(restored_at__isnull=True).values("receiving_event_id")
+    )
+    latest = standing.order_by("-received_at", "-id").first()
+    if latest is not None and latest.condition != ReceivingEvent.Condition.GOOD:
+        order_line.status = OrderLine.Status.FLAGGED
+    elif order_line.quantity_received == 0:
+        order_line.status = OrderLine.Status.PENDING
+    elif order_line.quantity_received >= order_line.quantity_ordered:
+        order_line.status = OrderLine.Status.RECEIVED
+    else:
+        order_line.status = OrderLine.Status.PARTIAL
+    order_line.save(update_fields=["status"])
+
+
+def _queue_correction(order_line: OrderLine, event: ReceivingEvent, cancellation_id: int, quantity_field: str):
+    """The order_line.corrected webhook for a cancellation or its restore (D-073, D-080)."""
+    return _queue(
+        order_line,
+        "order_line.corrected",
+        {
+            **_line_figures(order_line),
+            "receiving_event_id": event.pk,
+            "condition": event.condition,
+            "cancellation_id": cancellation_id,
+            quantity_field: event.quantity,
+        },
+    )
 
 
 class PartSuppliersView(APIView):

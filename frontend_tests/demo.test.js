@@ -341,3 +341,36 @@ test("correct 14. the log words a correction as one", () => {
   };
   assert.strictEqual(desk().deliveryHeadline({ data }), "PO-1001 · A: 200 of 500 received (cancelled a delivery of 300)");
 });
+
+test("restore 3. the record of each cancel and restore", () => {
+  const at = "2026-12-30T10:00:00Z";
+  const when = new Date(at).toLocaleString();
+  assert.deepStrictEqual(
+    desk().cancellationLines([
+      { cancelled_by: "sam", cancelled_at: at, reason: "Duplicate?", restored_by: "jordan", restored_at: at },
+      { cancelled_by: "sam", cancelled_at: at, reason: "Again", restored_by: null, restored_at: null },
+    ]),
+    [
+      `Cancelled by sam, ${when}. Reason: Duplicate?`,
+      `Restored by jordan, ${when}.`,
+      `Cancelled by sam, ${when}. Reason: Again`,
+    ],
+  );
+});
+
+test("restore 8. says why a restore failed", () => {
+  const { restoreError } = desk();
+  const detail = "Only a supervisor can restore a cancelled delivery.";
+  assert.strictEqual(restoreError(403, { detail }), detail);
+  assert.strictEqual(restoreError(409, { detail: "This delivery is not cancelled." }), "This delivery is not cancelled.");
+  assert.strictEqual(restoreError(403, { detail: "Authentication credentials were not provided." }), "You are signed out. Reload the page and sign in.");
+  assert.strictEqual(restoreError(500, null), "Could not restore it. Close this window, open it again to see whether it was restored, then try again.");
+});
+
+test("restore 8. the log words a restore as one", () => {
+  const data = {
+    purchase_order: "PO-1001", sku: "A", quantity_ordered: 500, quantity_received: 500,
+    quantity_over: 0, condition: "good", restored_quantity: 300,
+  };
+  assert.strictEqual(desk().deliveryHeadline({ data }), "PO-1001 · A: 500 of 500 received (restored a delivery of 300)");
+});

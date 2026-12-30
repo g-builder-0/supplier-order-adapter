@@ -136,13 +136,19 @@ class DeliveryHistoryView(DeskAPIView):
 
     def get(self, request, pk):
         line = get_object_or_404(OrderLine, pk=pk)
-        events = line.receiving_events.select_related("received_by", "cancellation__cancelled_by").order_by("-received_at", "-id")
+        events = (
+            line.receiving_events.select_related("received_by")
+            .prefetch_related("cancellations__cancelled_by", "cancellations__restored_by")
+            .order_by("-received_at", "-id")
+        )
         return Response(
             {
+                "can_restore": request.user.is_staff,
                 "deliveries": [
                     {
                         "id": event.pk,
-                        "cancellation": self._cancellation(event),
+                        "cancellation": self._cancellation(event.open_cancellation),
+                        "cancellations": [self._cancellation(c) for c in event.cancellations.all()],
                         "received_at": event.received_at,
                         "quantity": event.quantity,
                         "condition": event.condition,
@@ -156,12 +162,14 @@ class DeliveryHistoryView(DeskAPIView):
         )
 
     @staticmethod
-    def _cancellation(event):
-        """Who took this delivery back, when and why; None if it still counts."""
-        if not hasattr(event, "cancellation"):
+    def _cancellation(cancellation):
+        """Who took a delivery back, when and why, and who restored it; None for none."""
+        if cancellation is None:
             return None
-        cancellation = event.cancellation
+        restorer = cancellation.restored_by
         return {
+            "restored_by": restorer.get_username() if restorer else None,
+            "restored_at": cancellation.restored_at,
             "reason": cancellation.reason,
             "cancelled_by": cancellation.cancelled_by.get_username(),
             "cancelled_at": cancellation.cancelled_at,

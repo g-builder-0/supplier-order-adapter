@@ -86,7 +86,9 @@ function deliveryHeadline(payload) {
   const data = payload && payload.data;
   if (!data || !data.purchase_order || !data.sku) return "";
   const over = data.quantity_over ? `, ${data.quantity_over} over` : "";
-  const what = data.cancelled_quantity ? `cancelled a delivery of ${data.cancelled_quantity}` : `delivery: ${data.condition}`;
+  let what = `delivery: ${data.condition}`;
+  if (data.cancelled_quantity) what = `cancelled a delivery of ${data.cancelled_quantity}`;
+  if (data.restored_quantity) what = `restored a delivery of ${data.restored_quantity}`;
   return `${data.purchase_order} · ${data.sku}: ${data.quantity_received} of ${data.quantity_ordered} received${over} (${what})`;
 }
 
@@ -179,6 +181,20 @@ function cancelError(status, data) {
   return "Could not cancel it. Close this window, open it again to see whether it was cancelled, then try again.";
 }
 
+// The whole record of one delivery, in the order it happened (D-079).
+function cancellationLines(cancellations) {
+  return cancellations.flatMap((c) =>
+    c.restored_at ? [cancelledBy(c), `Restored by ${c.restored_by}, ${new Date(c.restored_at).toLocaleString()}.`] : [cancelledBy(c)],
+  );
+}
+
+function restoreError(status, data) {
+  const detail = data?.detail ?? "";
+  if (status === 409 && detail) return detail;
+  if (status === 403) return detail.startsWith("Only a supervisor") ? detail : "You are signed out. Reload the page and sign in.";
+  return "Could not restore it. Close this window, open it again to see whether it was restored, then try again.";
+}
+
 function suppliersError(status) {
   if (status === 403) return "You are signed out. Reload the page and sign in.";
   return "Could not load suppliers. Check the server is running, then close this and try again.";
@@ -232,6 +248,8 @@ if (typeof module !== "undefined") {
     recordedBy,
     cancelledBy,
     cancelError,
+    cancellationLines,
+    restoreError,
     submissionIds,
   };
 }
@@ -444,6 +462,11 @@ if (typeof document !== "undefined") {
       problem.textContent = cancelError(res?.status, data);
       return;
     }
+    await changeApplied(row, data, request, "Delivery cancelled.");
+  }
+
+  // Shows the figures after a cancel or restore, on the desk and in the window.
+  async function changeApplied(row, data, request, message) {
     updateRow(row, data.order_line);
     updateOrderStatus(data.purchase_order);
     updateCounts();
@@ -453,8 +476,42 @@ if (typeof document !== "undefined") {
     // The window may have been closed, or opened for another line, while this was in flight.
     if (!historyDialog.open || request !== historyRequest) return;
     await showHistory(row);
-    historyState.textContent = "Delivery cancelled.";
+    historyState.textContent = message;
     historyState.focus();
+  }
+
+  async function restoreDelivery(row, delivery, button, problem) {
+    const request = historyRequest;
+    button.disabled = true;
+    problem.textContent = "";
+    let res = null;
+    let data = null;
+    try {
+      res = await fetch(`/api/receiving-events/${delivery.id}/restore/`, {
+        method: "POST",
+        headers: { "X-CSRFToken": csrfToken() },
+      });
+      data = await res.json();
+    } catch (err) {
+      data = null;
+    }
+    button.disabled = false;
+    if (!res?.ok || data === null) {
+      problem.textContent = restoreError(res?.status, data);
+      return;
+    }
+    await changeApplied(row, data, request, "Delivery restored.");
+  }
+
+  function restoreControls(row, delivery) {
+    const box = element("div", "cancel");
+    const button = element("button", "restore", "Restore this delivery");
+    button.type = "button";
+    const problem = element("p", "cancel-problem");
+    problem.setAttribute("role", "alert");
+    button.addEventListener("click", () => restoreDelivery(row, delivery, button, problem));
+    box.append(button, problem);
+    return box;
   }
 
   function cancelControls(row, delivery) {
@@ -489,7 +546,7 @@ if (typeof document !== "undefined") {
     return box;
   }
 
-  function deliveryEntry(row, delivery) {
+  function deliveryEntry(row, delivery, canRestore) {
     const li = element("li", delivery.cancellation ? "delivery is-cancelled" : "delivery");
     const head = element("p", "delivery-head");
     head.append(element("strong", "", `${delivery.quantity} ${delivery.quantity === 1 ? "unit" : "units"}`));
@@ -498,8 +555,9 @@ if (typeof document !== "undefined") {
     li.append(head);
     li.append(element("p", "delivery-meta", `${new Date(delivery.received_at).toLocaleString()} · ${recordedBy(delivery.received_by)}`));
     if (delivery.supplier_note) li.append(element("p", "delivery-note", `Note to supplier: ${delivery.supplier_note}`));
-    if (delivery.cancellation) li.append(element("p", "delivery-note", cancelledBy(delivery.cancellation)));
-    else li.append(cancelControls(row, delivery));
+    for (const line of cancellationLines(delivery.cancellations)) li.append(element("p", "delivery-note", line));
+    if (!delivery.cancellation) li.append(cancelControls(row, delivery));
+    else if (canRestore) li.append(restoreControls(row, delivery));
     return li;
   }
 
@@ -515,10 +573,10 @@ if (typeof document !== "undefined") {
     try {
       const res = await fetch(`/api/demo/order-lines/${row.dataset.orderLineId}/deliveries/`);
       if (!res.ok) throw new Error(res.status);
-      const { deliveries } = await res.json();
+      const { deliveries, can_restore } = await res.json();
       if (request !== historyRequest) return;
       historyTotals.textContent = deliveryTotals(deliveries);
-      historyList.replaceChildren(...deliveries.map((delivery) => deliveryEntry(row, delivery)));
+      historyList.replaceChildren(...deliveries.map((delivery) => deliveryEntry(row, delivery, can_restore)));
       historyState.textContent = deliveries.length ? "" : "No deliveries yet.";
     } catch (err) {
       if (request !== historyRequest) return;

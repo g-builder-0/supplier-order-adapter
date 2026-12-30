@@ -277,7 +277,7 @@ class SignedInDeskTests(SignedIn, TestCase):
         self.assertRegex(html, r'<form method="post" action="/logout/"[^>]*>\s*<input[^>]*name="csrfmiddlewaretoken"')
         # The script is not run here, so this only guards the wiring against being dropped.
         script = read_static("supplier_graph/demo.js")
-        self.assertEqual(script.count('"X-CSRFToken": csrfToken()'), 3)
+        self.assertEqual(script.count('"X-CSRFToken": csrfToken()'), 4)
 
 
 class DeliveryHistoryOnDeskTests(SignedIn, TestCase):
@@ -339,14 +339,30 @@ class CorrectDeliveryOnDeskTests(TestCase):
         self.assertIn("/api/receiving-events/${delivery.id}/cancel/", script)
         self.assertIn('"Cancel this delivery"', script)
         self.assertIn('"delivery is-cancelled"', script)
-        self.assertIn("cancelledBy(delivery.cancellation)", script)
-        self.assertIn("else li.append(cancelControls(row, delivery));", script)
+        self.assertIn("cancellationLines(delivery.cancellations)", script)
+        self.assertIn("if (!delivery.cancellation) li.append(cancelControls(row, delivery));", script)
         self.assertIn(".is-cancelled", read_static("supplier_graph/demo.css"))
 
     def test_13_the_desk_updates_after_cancelling(self):
         script = read_static("supplier_graph/demo.js")
         handler = script[script.index("async function cancelDelivery") : script.index("function deliveryEntry")]
+        self.assertIn("changeApplied(row, data, request", handler)
+        handler += script[script.index("async function changeApplied") : script.index("async function restoreDelivery")]
         for call in ("updateRow(row, data.order_line)", "updateOrderStatus(data.purchase_order)",
                      "updateCounts()", "applyFilter()", "selectLine()", "showHistory(row)", "refreshLog()"):
             self.assertIn(call, handler)
         self.assertIn('"X-CSRFToken": csrfToken()', handler)
+
+
+class RestoreDeliveryOnDeskTests(TestCase):
+    """Case 8 of docs/slices/restore_delivery_spec.md."""
+
+    def test_8_the_window_offers_restore_to_supervisors(self):
+        script = read_static("supplier_graph/demo.js")
+        self.assertIn("/api/receiving-events/${delivery.id}/restore/", script)
+        self.assertIn("if (canRestore) li.append(restoreControls(row, delivery));", script)
+        self.assertIn("deliveryEntry(row, delivery, can_restore)", script)
+        self.assertIn("cancellationLines(delivery.cancellations)", script)
+        handler = script[script.index("async function restoreDelivery") : script.index("function restoreControls")]
+        self.assertIn('"X-CSRFToken": csrfToken()', handler)
+        self.assertIn("changeApplied(row, data, request", handler)

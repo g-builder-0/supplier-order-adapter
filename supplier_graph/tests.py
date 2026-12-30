@@ -26,6 +26,7 @@ from rest_framework.test import APITestCase
 
 from .models import (
     CertificationLevel,
+    DeliveryCancellation,
     OrderLine,
     OutboundWebhook,
     Part,
@@ -993,7 +994,7 @@ class DeliveryHistoryTests(SignedIn, APITestCase):
         self.assertIsNone(deliveries[0]["received_by"])
 
     def test_3_no_deliveries_and_unknown_line(self):
-        self.assertEqual(self.client.get(self.url(self.line.pk)).json(), {"deliveries": []})
+        self.assertEqual(self.client.get(self.url(self.line.pk)).json()["deliveries"], [])
         self.assertEqual(self.client.get(self.url(self.line.pk + 999)).status_code, 404)
 
     def test_4_needs_a_login(self):
@@ -1198,6 +1199,7 @@ class CorrectDeliveryTests(SignedIn, APITestCase):
                 "status": "partial",
                 "receiving_event_id": second,
                 "condition": "good",
+                "cancellation_id": DeliveryCancellation.objects.get().pk,
                 "cancelled_quantity": 300,
             },
         )
@@ -1250,3 +1252,130 @@ class CorrectDeliveryTests(SignedIn, APITestCase):
             {"action": "delete_selected", "_selected_action": [pk], "post": "yes"},
         )
         self.assertTrue(ReceivingEvent.objects.filter(pk=pk).exists())
+
+
+class RestoreDeliveryTests(SignedIn, APITestCase):
+    """Cases 1-7 of docs/slices/restore_delivery_spec.md."""
+
+    receive = CorrectDeliveryTests.receive
+    cancel = CorrectDeliveryTests.cancel
+    state = CorrectDeliveryTests.state
+
+    def setUp(self):
+        super().setUp()
+        self.line = make_order_line(500)
+        Supplier.objects.update(webhook_url="http://127.0.0.1:9/hook/")
+        patcher = mock.patch("supplier_graph.views.dispatch_event", return_value="")
+        self.dispatch = patcher.start()
+        self.addCleanup(patcher.stop)
+        User.objects.filter(username="clerk").update(is_staff=True)
+
+    def restore(self, pk):
+        return self.client.post(f"/api/receiving-events/{pk}/restore/", {}, format="json")
+
+    def test_restore_1_line_and_order_are_worked_out_again(self):
+        self.receive(200)
+        second = self.receive(300)
+        self.cancel(second)
+        self.assertEqual(self.state(), (200, "partial", "partial"))
+        response = self.restore(second)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.state(), (500, "received", "received"))
+        self.assertEqual(response.data["order_line"]["quantity_received"], 500)
+        self.assertEqual(response.data["purchase_order"]["status"], "received")
+
+    def test_restore_2_damage_flags_the_line_again(self):
+        self.receive(200)
+        damaged = self.receive(50, "damaged")
+        self.cancel(damaged)
+        self.assertEqual(self.state()[:2], (200, "partial"))
+        self.restore(damaged)
+        self.assertEqual(self.state()[:2], (200, "flagged"))
+
+    def test_restore_3_every_cancel_and_restore_is_kept(self):
+        pk = self.receive(300)
+        self.cancel(pk, "First mistake")
+        self.restore(pk)
+        self.assertEqual(self.cancel(pk, "Second time").status_code, 200)
+        url = f"/api/demo/order-lines/{self.line.pk}/deliveries/"
+        data = self.client.get(url).json()
+        delivery = data["deliveries"][0]
+        first, second = delivery["cancellations"]
+        self.assertEqual(
+            (first["reason"], first["cancelled_by"], first["restored_by"]), ("First mistake", "clerk", "clerk")
+        )
+        self.assertTrue(first["restored_at"])
+        self.assertEqual((second["reason"], second["restored_by"], second["restored_at"]), ("Second time", None, None))
+        self.assertEqual(delivery["cancellation"], second)
+        self.assertTrue(data["can_restore"])
+        self.restore(pk)
+        self.assertIsNone(self.client.get(url).json()["deliveries"][0]["cancellation"])
+        self.assertEqual(self.state()[0], 300)
+
+    def test_restore_4_supervisors_only(self):
+        pk = self.receive(200)
+        self.cancel(pk)
+        User.objects.filter(username="clerk").update(is_staff=False)
+        response = self.restore(pk)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.data["detail"], "Only a supervisor can restore a cancelled delivery.")
+        url = f"/api/demo/order-lines/{self.line.pk}/deliveries/"
+        self.assertFalse(self.client.get(url).json()["can_restore"])
+        self.client.logout()
+        self.assertEqual(self.restore(pk).status_code, 403)
+        self.assertEqual(self.state()[0], 0)
+
+    def test_restore_5_only_what_is_cancelled(self):
+        pk = self.receive(200)
+        self.assertEqual(self.restore(pk).status_code, 409)
+        self.cancel(pk)
+        self.restore(pk)
+        self.assertEqual(self.restore(pk).status_code, 409)
+        self.assertEqual(self.state()[0], 200)
+        self.assertEqual(self.restore(pk + 999).status_code, 404)
+
+    def test_restore_5_two_restores_at_once_count_the_units_once(self):
+        pk = self.receive(200)
+        self.cancel(pk)
+        interfered = []
+
+        def restore_elsewhere_first(execute, sql, params, many, context):
+            # Lands after this request has read the cancellation and before it writes.
+            if sql.startswith('UPDATE "supplier_graph_deliverycancellation"') and not interfered:
+                interfered.append(True)
+                DeliveryCancellation.objects.update(restored_at=timezone.now())
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(restore_elsewhere_first):
+            self.assertEqual(self.restore(pk).status_code, 409)
+        self.assertTrue(interfered)
+        self.assertEqual(self.state()[0], 0)
+
+    def test_restore_6_the_supplier_is_told(self):
+        pk = self.receive(200)
+        self.cancel(pk)
+        self.dispatch.reset_mock()
+        self.restore(pk)
+        self.dispatch.assert_called_once()
+        event_type, data = self.dispatch.call_args.args
+        self.assertEqual(event_type, "order_line.corrected")
+        self.assertEqual(
+            (data["restored_quantity"], data["quantity_received"], data["receiving_event_id"]), (200, 200, pk)
+        )
+        self.assertEqual(data["cancellation_id"], DeliveryCancellation.objects.get().pk)
+        self.assertNotIn("cancelled_quantity", data)
+        self.assertNotIn("clerk", json.dumps(data))
+        self.assertNotIn("wrong pallet", json.dumps(data))
+
+    def test_restore_7_a_restored_delivery_repeats_as_usual(self):
+        key = "33333333-3333-4333-8333-333333333333"
+        pk = self.receive(200, submission_id=key)
+        self.cancel(pk)
+        self.restore(pk)
+        again = self.client.post(
+            "/api/receiving-events/",
+            {"order_line": self.line.pk, "quantity": 200, "condition": "good", "submission_id": key},
+            format="json",
+        )
+        self.assertTrue(again.data["duplicate"])
+        self.assertNotIn("cancelled", again.data)

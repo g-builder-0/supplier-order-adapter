@@ -191,19 +191,39 @@ class ReceivingEvent(models.Model):
     def __str__(self):
         return f"{self.quantity} received on {self.order_line} ({self.condition})"
 
+    @property
+    def open_cancellation(self):
+        """The cancellation that stops this delivery counting, if there is one."""
+        return next((c for c in self.cancellations.all() if c.restored_at is None), None)
+
 
 class DeliveryCancellation(models.Model):
     """
     A delivery recorded wrongly and taken back (D-069). The delivery itself is
-    left as it was (D-070); one that has a cancellation no longer counts.
+    left as it was. It does not count while it has a cancellation that has not
+    been restored; every cancellation and restore stays on record (D-079).
     """
 
-    receiving_event = models.OneToOneField(ReceivingEvent, on_delete=models.PROTECT, related_name="cancellation")
+    receiving_event = models.ForeignKey(ReceivingEvent, on_delete=models.PROTECT, related_name="cancellations")
     reason = models.CharField(max_length=500)
     cancelled_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="delivery_cancellations"
     )
     cancelled_at = models.DateTimeField(auto_now_add=True)
+    restored_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="delivery_restores"
+    )
+    restored_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["cancelled_at", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["receiving_event"],
+                condition=models.Q(restored_at__isnull=True),
+                name="one_open_cancellation_per_delivery",
+            )
+        ]
 
     def __str__(self):
         return f"Cancelled: {self.receiving_event}"
