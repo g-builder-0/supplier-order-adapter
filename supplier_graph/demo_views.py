@@ -10,6 +10,7 @@ import hmac
 from collections import Counter
 
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db.models import Count
 from django.shortcuts import get_object_or_404
 from django.views.generic import TemplateView
 from rest_framework import status
@@ -125,6 +126,34 @@ class ResendWebhookView(DeskAPIView):
         return Response({"delivered": not error, "error": error})
 
 
+class DeliveryHistoryView(DeskAPIView):
+    """
+    GET /api/demo/order-lines/<pk>/deliveries/
+
+    Every delivery recorded against one order line, newest first (D-060).
+    Signed in only, as it names who recorded each one (D-061).
+    """
+
+    def get(self, request, pk):
+        line = get_object_or_404(OrderLine, pk=pk)
+        events = line.receiving_events.select_related("received_by").order_by("-received_at", "-id")
+        return Response(
+            {
+                "deliveries": [
+                    {
+                        "received_at": event.received_at,
+                        "quantity": event.quantity,
+                        "condition": event.condition,
+                        "condition_display": event.get_condition_display(),
+                        "supplier_note": event.supplier_note,
+                        "received_by": event.received_by.get_username() if event.received_by else None,
+                    }
+                    for event in events
+                ]
+            }
+        )
+
+
 class DemoPageView(LoginRequiredMixin, TemplateView):
     """
     GET /demo/
@@ -144,7 +173,9 @@ class DemoPageView(LoginRequiredMixin, TemplateView):
         context["order_lines"] = (
             OrderLine.objects.select_related(
                 "purchase_order", "supplier_part__part", "supplier_part__supplier"
-            ).order_by("purchase_order__po_number", "id")
+            )
+            .annotate(delivery_count=Count("receiving_events"))
+            .order_by("purchase_order__po_number", "id")
         )
         # One query for every line's "Who else supplies this?" count (D-051).
         per_part = Counter(SupplierPart.objects.values_list("part_id", flat=True))

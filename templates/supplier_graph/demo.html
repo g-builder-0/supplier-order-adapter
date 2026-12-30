@@ -49,6 +49,7 @@
           data-po="{{ line.purchase_order.po_number }}" data-sku="{{ line.supplier_part.part.sku }}"
           data-part-name="{{ line.supplier_part.part.name }}" data-supplier-id="{{ line.supplier_part.supplier_id }}"
           data-ordered="{{ line.quantity_ordered }}" data-received="{{ line.quantity_received }}"
+          data-supplier="{{ line.supplier_part.supplier.name }}" data-deliveries="{{ line.delivery_count }}"
           data-search="{{ line.purchase_order.po_number }} {{ line.supplier_part.part.sku }} {{ line.supplier_part.part.name }} {{ line.supplier_part.supplier.name }}">
         <td data-label="Part">
           <span class="part-name">{{ line.supplier_part.part.name }}</span>
@@ -60,6 +61,8 @@
           <progress value="{{ line.quantity_received }}" max="{{ line.quantity_ordered }}" aria-label="Units received"></progress>
           <span class="part-meta"><span class="qty-received">{{ line.quantity_received }}</span> of {{ line.quantity_ordered }}</span>
           {% if line.quantity_over %}<span class="over-mark">{{ line.quantity_over }} over</span>{% else %}<span class="over-mark" hidden></span>{% endif %}
+          <button type="button" class="history" aria-haspopup="dialog" aria-label="Delivery history of {{ line.purchase_order.po_number }} {{ line.supplier_part.part.sku }}: {{ line.delivery_count }}"{% if not line.delivery_count %} hidden{% endif %}>Delivery history ({{ line.delivery_count }})</button>
+          <span class="part-meta no-history"{% if line.delivery_count %} hidden{% endif %}>No deliveries yet</span>
         </td>
         <td data-label="Status"><span class="badge line-status status-{{ line.status }}">{{ line.get_status_display }}</span></td>
         <td><button type="button" class="receive" aria-label="Receive {{ line.purchase_order.po_number }} {{ line.supplier_part.part.sku }}">Receive</button></td>
@@ -143,6 +146,17 @@
     <ul id="supplier-list"></ul>
     <p class="hint">Terms on file today (invented demo data). The price agreed on this order may differ.</p>
   </div>
+  <form method="dialog" class="dialog-actions">
+    <button value="close">Close</button>
+  </form>
+</dialog>
+
+<dialog id="history-dialog" aria-labelledby="history-title">
+  <h2 id="history-title">Delivery history</h2>
+  <p id="history-line" class="hint"></p>
+  <p id="history-state" class="hint" role="status"></p>
+  <p id="history-totals" class="history-totals"></p>
+  <ol id="history-list"></ol>
   <form method="dialog" class="dialog-actions">
     <button value="close">Close</button>
   </form>

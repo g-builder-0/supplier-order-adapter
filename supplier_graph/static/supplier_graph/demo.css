@@ -57,9 +57,9 @@ dialog h2 { font-size: 1.1rem; margin: 0; }
 .dialog-actions button { font: inherit; font-weight: 600; min-height: 2.75rem; padding: 0.5rem 1.1rem; border: 1px solid #4338ca; border-radius: 10px; cursor: pointer; color: #3730a3; background: #ffffff; }
 .dialog-actions button.record { color: #ffffff; background: #4338ca; }
 
-button.others { font: inherit; font-size: 0.82rem; font-weight: 600; min-height: 2.25rem; margin-top: 0.35rem; padding: 0.3rem 0.7rem; border: 1px solid #c7d2fe; border-radius: 10px; cursor: pointer; text-align: left; color: #3730a3; background: #eef2ff; }
-button.others:hover { border-color: #4338ca; }
-#suppliers-dialog { width: min(34rem, calc(100vw - 1.5rem)); max-width: none; max-height: calc(100vh - 2rem); }
+button.others, button.history { font: inherit; font-size: 0.82rem; font-weight: 600; min-height: 2.25rem; margin-top: 0.35rem; padding: 0.3rem 0.7rem; border: 1px solid #c7d2fe; border-radius: 10px; cursor: pointer; text-align: left; color: #3730a3; background: #eef2ff; }
+button.others:hover, button.history:hover { border-color: #4338ca; }
+#suppliers-dialog, #history-dialog { width: min(34rem, calc(100vw - 1.5rem)); max-width: none; max-height: calc(100vh - 2rem); }
 #suppliers-dialog h3 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: #4b5563; background: #ffffff; margin: 1rem 0 0.4rem; }
 .sort { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin-bottom: 0.6rem; }
 .sort legend { font-weight: 600; }
@@ -76,7 +76,19 @@ button.others:hover { border-color: #4338ca; }
 .difference-worse { color: #6b4700; background: #fff1cc; }
 .difference-same { color: #374151; background: #eceef3; }
 .supplier-contact { font-size: 0.85rem; margin: 0.4rem 0 0; overflow-wrap: anywhere; }
-#suppliers-dialog .dialog-actions { position: sticky; bottom: -1.25rem; margin: 0.8rem -1.4rem -1.25rem; padding: 0.75rem 1.4rem; color: #172033; background: #ffffff; border-top: 1px solid #e3e7f1; }
+#suppliers-dialog .dialog-actions, #history-dialog .dialog-actions { position: sticky; bottom: -1.25rem; margin: 0.8rem -1.4rem -1.25rem; padding: 0.75rem 1.4rem; color: #172033; background: #ffffff; border-top: 1px solid #e3e7f1; }
+
+button.history { display: block; white-space: nowrap; }
+.history-totals { font-weight: 700; margin: 0.8rem 0 0; }
+.history-totals:empty { display: none; }
+#history-list { list-style: none; margin: 0.6rem 0 0; padding: 0; }
+.delivery { border: 1px solid #e3e7f1; border-radius: 12px; padding: 0.7rem 0.9rem; margin-bottom: 0.6rem; }
+.delivery p { margin: 0; overflow-wrap: anywhere; }
+.delivery-head { display: flex; flex-wrap: wrap; gap: 0.6rem; justify-content: space-between; align-items: center; }
+.delivery-meta { font-size: 0.82rem; color: #4b5563; }
+.delivery .delivery-note { font-size: 0.9rem; margin-top: 0.3rem; }
+.condition-good { color: #14602a; background: #dff3e2; }
+.condition-damaged, .condition-mismatched { color: #8f0000; background: #fde3e3; }
 
 .badge { display: inline-block; padding: 0.15rem 0.65rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
 .status-pending { color: #374151; background: #eceef3; }

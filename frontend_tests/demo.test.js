@@ -239,3 +239,21 @@ test("login 7. a refused submission says to sign in again", () => {
     text: "You are signed out, so nothing was recorded. Reload the page, sign in and submit again.",
   });
 });
+
+test("history 5. totals by condition, leaving out empty ones", () => {
+  const { deliveryTotals } = require("../supplier_graph/static/supplier_graph/demo.js");
+  const deliveries = [
+    { quantity: 300, condition: "good" },
+    { quantity: 500, condition: "good" },
+    { quantity: 200, condition: "damaged" },
+  ];
+  assert.strictEqual(deliveryTotals(deliveries), "Good: 800. Damaged: 200.");
+  assert.strictEqual(deliveryTotals([{ quantity: 4, condition: "mismatched" }]), "Wrong item: 4.");
+  assert.strictEqual(deliveryTotals([]), "");
+});
+
+test("history 2. who recorded a delivery", () => {
+  const { recordedBy } = require("../supplier_graph/static/supplier_graph/demo.js");
+  assert.strictEqual(recordedBy("clerk"), "Recorded by clerk");
+  assert.strictEqual(recordedBy(null), "Recorded before sign-ins were required");
+});

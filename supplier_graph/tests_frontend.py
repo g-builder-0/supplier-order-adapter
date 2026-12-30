@@ -14,7 +14,14 @@ from pathlib import Path
 from django.contrib.staticfiles import finders
 from django.test import TestCase
 
-from .models import OrderLine, Part, PurchaseOrder, Supplier, SupplierPart
+from .models import (
+    OrderLine,
+    Part,
+    PurchaseOrder,
+    ReceivingEvent,
+    Supplier,
+    SupplierPart,
+)
 from .tests import SignedIn
 
 # WCAG 2.x AA, normal text.
@@ -271,3 +278,43 @@ class SignedInDeskTests(SignedIn, TestCase):
         # The script is not run here, so this only guards the wiring against being dropped.
         script = read_static("supplier_graph/demo.js")
         self.assertEqual(script.count('"X-CSRFToken": csrfToken()'), 2)
+
+
+class DeliveryHistoryOnDeskTests(SignedIn, TestCase):
+    """Cases 6-8 of docs/slices/delivery_history_spec.md."""
+
+    @classmethod
+    def setUpTestData(cls):
+        supplier = Supplier.objects.create(name="Test Supplier")
+        order = PurchaseOrder.objects.create(supplier=supplier, po_number="PO-TEST-1")
+        lines = []
+        for number in (1, 2):
+            part = Part.objects.create(sku=f"TST-{number}", name=f"Part {number}")
+            supplier_part = SupplierPart.objects.create(supplier=supplier, part=part, lead_time_days=5)
+            lines.append(OrderLine.objects.create(purchase_order=order, supplier_part=supplier_part, quantity_ordered=10))
+        for _ in range(2):
+            ReceivingEvent.objects.create(order_line=lines[0], quantity=1)
+
+    def test_6_each_line_says_how_many_deliveries(self):
+        with self.assertNumQueries(4):  # session, user, lines, supplier terms
+            html = self.client.get("/demo/").content.decode()
+        buttons = re.findall(r'<button[^>]*class="history"[^>]*>[^<]*</button>', html)
+        self.assertEqual(len(buttons), 2)
+        self.assertIn("Delivery history (2)", buttons[0])
+        self.assertNotIn(" hidden", buttons[0])
+        self.assertIn(" hidden", buttons[1])
+        empties = re.findall(r'<span class="part-meta no-history"[^>]*>No deliveries yet</span>', html)
+        self.assertIn(" hidden", empties[0])
+        self.assertNotIn(" hidden", empties[1])
+
+    def test_7_and_8_window_and_wiring(self):
+        html = self.client.get("/demo/").content.decode()
+        self.assertRegex(html, r'<dialog id="history-dialog" aria-labelledby="history-title">')
+        self.assertEqual(len(re.findall(r'<button value="close">Close</button>', html)), 2)
+        # The script is not run here, so these only guard the wiring against being dropped.
+        script = read_static("supplier_graph/demo.js")
+        self.assertIn("historyDialog.showModal()", script)
+        self.assertIn("Could not load the delivery history.", script)
+        self.assertIn("setDeliveryCount(row, Number(row.dataset.deliveries) + 1)", script)
+        self.assertIn("[hidden] { display: none !important; }", read_static("supplier_graph/demo.css"))
+

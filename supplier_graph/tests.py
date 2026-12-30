@@ -913,3 +913,54 @@ class OrderStatusTests(SignedIn, APITestCase):
         out = StringIO()
         call_command("update_order_statuses", stdout=out)
         self.assertEqual(out.getvalue().strip(), "Updated 0 purchase order(s).")
+
+
+class DeliveryHistoryTests(SignedIn, APITestCase):
+    """Cases 1-4 of docs/slices/delivery_history_spec.md."""
+
+    def setUp(self):
+        super().setUp()
+        self.line = make_order_line(1000)
+
+    def url(self, pk):
+        return f"/api/demo/order-lines/{pk}/deliveries/"
+
+    def receive(self, quantity, condition="good", note=""):
+        response = self.client.post(
+            "/api/receiving-events/",
+            {"order_line": self.line.pk, "quantity": quantity, "condition": condition, "supplier_note": note},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+
+    def test_1_newest_first_with_every_field(self):
+        self.receive(200, "damaged", "Crushed box")
+        self.receive(500)
+        self.receive(300)
+        other = OrderLine.objects.create(
+            purchase_order=self.line.purchase_order, supplier_part=self.line.supplier_part, quantity_ordered=5
+        )
+        ReceivingEvent.objects.create(order_line=other, quantity=1)
+
+        deliveries = self.client.get(self.url(self.line.pk)).json()["deliveries"]
+
+        self.assertEqual([d["quantity"] for d in deliveries], [300, 500, 200])
+        first = deliveries[-1]
+        self.assertEqual(
+            (first["condition"], first["condition_display"], first["supplier_note"], first["received_by"]),
+            ("damaged", "Damaged", "Crushed box", "clerk"),
+        )
+        self.assertTrue(first["received_at"])
+
+    def test_2_a_delivery_from_before_logins_has_no_name(self):
+        ReceivingEvent.objects.create(order_line=self.line, quantity=1)
+        deliveries = self.client.get(self.url(self.line.pk)).json()["deliveries"]
+        self.assertIsNone(deliveries[0]["received_by"])
+
+    def test_3_no_deliveries_and_unknown_line(self):
+        self.assertEqual(self.client.get(self.url(self.line.pk)).json(), {"deliveries": []})
+        self.assertEqual(self.client.get(self.url(self.line.pk + 999)).status_code, 404)
+
+    def test_4_needs_a_login(self):
+        self.client.logout()
+        self.assertEqual(self.client.get(self.url(self.line.pk)).status_code, 403)

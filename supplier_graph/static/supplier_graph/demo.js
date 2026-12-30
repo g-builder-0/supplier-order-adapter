@@ -134,6 +134,23 @@ function sortSuppliers(suppliers, by) {
   return [...suppliers].sort((a, b) => first(a, b) || second(a, b) || a.supplier_name.localeCompare(b.supplier_name));
 }
 
+const CONDITION_NAMES = { good: "Good", damaged: "Damaged", mismatched: "Wrong item" };
+
+// Units by condition, so good units are not confused with everything that arrived (D-060).
+function deliveryTotals(deliveries) {
+  return Object.entries(CONDITION_NAMES)
+    .map(([condition, name]) => {
+      const units = deliveries.filter((d) => d.condition === condition).reduce((sum, d) => sum + d.quantity, 0);
+      return units ? `${name}: ${units}.` : "";
+    })
+    .filter(Boolean)
+    .join(" ");
+}
+
+function recordedBy(username) {
+  return username ? `Recorded by ${username}` : "Recorded before sign-ins were required";
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     describeResult,
@@ -151,6 +168,8 @@ if (typeof module !== "undefined") {
     priceText,
     compareTerms,
     sortSuppliers,
+    deliveryTotals,
+    recordedBy,
   };
 }
 
@@ -325,6 +344,62 @@ if (typeof document !== "undefined") {
     row.querySelector(".others")?.addEventListener("click", () => showSuppliers(row));
   }
 
+  const historyDialog = document.getElementById("history-dialog");
+  const historyState = document.getElementById("history-state");
+  const historyTotals = document.getElementById("history-totals");
+  const historyList = document.getElementById("history-list");
+  // As for suppliers: a slow answer must not fill the window opened for another line.
+  let historyRequest = 0;
+
+  function setDeliveryCount(row, count) {
+    row.dataset.deliveries = count;
+    const button = row.querySelector(".history");
+    button.textContent = `Delivery history (${count})`;
+    button.setAttribute("aria-label", `Delivery history of ${row.dataset.po} ${row.dataset.sku}: ${count}`);
+    button.hidden = count === 0;
+    row.querySelector(".no-history").hidden = count > 0;
+  }
+
+  function deliveryEntry(delivery) {
+    const li = element("li", "delivery");
+    const head = element("p", "delivery-head");
+    head.append(element("strong", "", `${delivery.quantity} ${delivery.quantity === 1 ? "unit" : "units"}`));
+    head.append(element("span", "badge condition-" + delivery.condition, CONDITION_NAMES[delivery.condition]));
+    li.append(head);
+    li.append(element("p", "delivery-meta", `${new Date(delivery.received_at).toLocaleString()} · ${recordedBy(delivery.received_by)}`));
+    if (delivery.supplier_note) li.append(element("p", "delivery-note", `Note to supplier: ${delivery.supplier_note}`));
+    return li;
+  }
+
+  async function showHistory(row) {
+    const request = ++historyRequest;
+    document.getElementById("history-title").textContent = `Delivery history: ${row.dataset.partName}`;
+    document.getElementById("history-line").textContent =
+      `${row.dataset.po} · ${row.dataset.sku} · ${row.dataset.supplier} · ${row.dataset.received} of ${row.dataset.ordered} received`;
+    historyTotals.textContent = "";
+    historyList.replaceChildren();
+    historyState.textContent = "Loading…";
+    historyDialog.showModal();
+    try {
+      const res = await fetch(`/api/demo/order-lines/${row.dataset.orderLineId}/deliveries/`);
+      if (!res.ok) throw new Error(res.status);
+      const { deliveries } = await res.json();
+      if (request !== historyRequest) return;
+      historyTotals.textContent = deliveryTotals(deliveries);
+      historyList.replaceChildren(...deliveries.map(deliveryEntry));
+      historyState.textContent = deliveries.length ? "" : "No deliveries yet.";
+    } catch (err) {
+      if (request !== historyRequest) return;
+      historyState.textContent = err.message === "403"
+        ? "You are signed out. Reload the page and sign in."
+        : "Could not load the delivery history. Check the server is running, then close this and try again.";
+    }
+  }
+
+  for (const row of rows) {
+    row.querySelector(".history").addEventListener("click", () => showHistory(row));
+  }
+
   // One order can have several lines on the desk; they all show its status.
   function updateOrderStatus(order) {
     for (const other of rows) {
@@ -398,6 +473,7 @@ if (typeof document !== "undefined") {
         const row = rows.find((r) => r.dataset.orderLineId === String(body.order_line));
         if (row) {
           updateRow(row, data.order_line);
+          setDeliveryCount(row, Number(row.dataset.deliveries) + 1);
           updateOrderStatus(data.purchase_order);
           updateCounts();
           applyFilter();
