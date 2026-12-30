@@ -257,3 +257,12 @@ test("history 2. who recorded a delivery", () => {
   assert.strictEqual(recordedBy("clerk"), "Recorded by clerk");
   assert.strictEqual(recordedBy(null), "Recorded before sign-ins were required");
 });
+
+test("read API login 5. the suppliers window says when the sign-in has ended", () => {
+  const { suppliersError } = require("../supplier_graph/static/supplier_graph/demo.js");
+  assert.strictEqual(suppliersError(403), "You are signed out. Reload the page and sign in.");
+  assert.strictEqual(
+    suppliersError(500),
+    "Could not load suppliers. Check the server is running, then close this and try again.",
+  );
+});

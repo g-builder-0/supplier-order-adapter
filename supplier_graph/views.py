@@ -184,7 +184,12 @@ class PartSuppliersView(APIView):
     issuing one extra SELECT per row to fetch its supplier (an N+1). The
     Hunter trace for this endpoint is paired with Django's query log
     (django.db.connection.queries) to confirm only one query runs.
+
+    Needs a signed-in session: supplier prices and contacts are confidential (D-063).
     """
+
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAuthenticated]
 
     def get(self, request, sku):
         part = get_object_or_404(Part, sku=sku)
@@ -222,7 +227,12 @@ class SupplierCertificationsView(APIView):
     select_related("part") does the Supplier -> SupplierPart -> Part walk
     in one query; without it, each row would issue its own SELECT for
     `part` when the serializer reads part.sku / part.name.
+
+    Needs a signed-in session: supplier prices and contacts are confidential (D-063).
     """
+
+    authentication_classes = [SessionAuthentication]
+    permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
         supplier = get_object_or_404(Supplier, pk=pk)

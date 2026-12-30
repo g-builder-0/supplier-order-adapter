@@ -77,8 +77,8 @@ python manage.py makemigrations --check --dry-run
 | Method & path | What it does |
 |---|---|
 | `POST /api/receiving-events/` | Signed in, with CSRF token. Record a receiving event against an order line, saved with your account; recomputes that line's status and dispatches a signed webhook. |
-| `GET /api/parts/<sku>/suppliers/` | Every supplier for a given part, with lead time, certification level, and price — "who else could supply this." |
-| `GET /api/suppliers/<pk>/certifications/` | Every part a given supplier is certified/able to provide. |
+| `GET /api/parts/<sku>/suppliers/` | Signed in. Every supplier for a given part, with lead time, certification level, and price — "who else could supply this." |
+| `GET /api/suppliers/<pk>/certifications/` | Signed in. Every part a given supplier is certified/able to provide. |
 | `GET /api/demo/failed-webhooks/` | Webhooks not yet delivered (demo-only, signed in). |
 | `POST /api/demo/failed-webhooks/<id>/resend/` | Retry one of them (demo-only, signed in). |
 | `GET /api/demo/order-lines/<id>/deliveries/` | Every delivery recorded against one order line (demo-only, signed in; backs the desk's delivery history). |
@@ -92,7 +92,7 @@ Each phase was built, then traced end-to-end with [Hunter](https://github.com/io
 ## Notes for a judge or reviewer
 
 - `db.sqlite3` and `.env` are gitignored — nothing sensitive is in this repo.
-- The desk and recording deliveries need a sign-in; the two supplier read APIs and the stand-in webhook receiver are open. This is a working prototype, not a hardened production surface.
+- The desk, recording deliveries and the two supplier read APIs need a sign-in; only the stand-in webhook receiver is open. This is a working prototype, not a hardened production surface.
 - Every supplier system in the demo is simulated: it is this same app's `/api/demo/webhook-receiver/<supplier id>/`. The signing, sending and verification code is what would run against a real supplier's URL. `seed_demo_data` sets these URLs for port 8000 (change with `--base-url`); a supplier without a URL is sent nothing.
 
 ## Known limitations
@@ -106,4 +106,4 @@ Each phase was built, then traced end-to-end with [Hunter](https://github.com/io
 - One supplier's secret cannot be changed on its own (changing `WEBHOOK_SECRET` changes all of them), and there is no page or command to hand a supplier their secret.
 - `seed_demo_data` prints a `→` character and fails if the console encoding cannot show it (for example output piped on Windows). It works in a normal PowerShell window.
 - There is no webhook subscriber registration.
-- Any account can record deliveries (no roles), there is no password reset or limit on sign-in attempts, and the supplier read APIs, which include prices and contact emails, need no login. Deliveries from before logins have no name, and the trace scripts in `tracing/` predate them.
+- Any account can record deliveries (no roles), and there is no password reset or limit on sign-in attempts. There are no API keys, so only a signed-in browser session can read supplier information. Deliveries from before logins have no name, and the trace scripts in `tracing/` predate them.

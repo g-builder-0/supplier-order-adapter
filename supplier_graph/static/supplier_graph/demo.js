@@ -151,6 +151,11 @@ function recordedBy(username) {
   return username ? `Recorded by ${username}` : "Recorded before sign-ins were required";
 }
 
+function suppliersError(status) {
+  if (status === 403) return "You are signed out. Reload the page and sign in.";
+  return "Could not load suppliers. Check the server is running, then close this and try again.";
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     describeResult,
@@ -168,6 +173,7 @@ if (typeof module !== "undefined") {
     priceText,
     compareTerms,
     sortSuppliers,
+    suppliersError,
     deliveryTotals,
     recordedBy,
   };
@@ -323,7 +329,7 @@ if (typeof document !== "undefined") {
     suppliersDialog.showModal();
     try {
       const res = await fetch(`/api/parts/${encodeURIComponent(row.dataset.sku)}/suppliers/`);
-      if (!res.ok) throw new Error(res.status);
+      if (!res.ok) throw Object.assign(new Error(res.status), { status: res.status });
       const { suppliers } = await res.json();
       if (request !== supplierRequest) return;
       const current = suppliers.find((s) => String(s.supplier_id) === row.dataset.supplierId);
@@ -334,7 +340,7 @@ if (typeof document !== "undefined") {
       suppliersBody.hidden = false;
     } catch (err) {
       if (request === supplierRequest) {
-        suppliersState.textContent = "Could not load suppliers. Check the server is running, then close this and try again.";
+        suppliersState.textContent = suppliersError(err.status);
       }
     }
   }

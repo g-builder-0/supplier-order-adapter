@@ -7,6 +7,7 @@ arithmetic in the spec, the README's seed counts, or an independent
 HMAC-SHA256 computation.
 """
 
+import base64
 import hashlib
 import hmac
 import json
@@ -298,6 +299,10 @@ class SupplierWebhookTests(SignedIn, TransactionTestCase):
 
 
 class KnowledgeGraphTests(APITestCase):
+    def setUp(self):
+        # Signed in without session queries, so the query counts below measure the views alone.
+        self.client.force_authenticate(User(username="clerk"))
+
     @classmethod
     def setUpTestData(cls):
         cls.part = Part.objects.create(sku="P-1", name="Part one")
@@ -629,6 +634,36 @@ class WebhookRetryTests(SignedIn, TransactionTestCase):
         self.assertEqual(post.call_count, 2)
         self.assertEqual(out.getvalue().strip(), "Resent 2: 2 delivered, 0 still not delivered.")
         self.assertEqual(OutboundWebhook.objects.exclude(status="delivered").count(), 0)
+
+
+class SupplierInfoLoginTests(TestCase):
+    """Cases 1-4 of docs/slices/read_api_login_spec.md."""
+
+    def setUp(self):
+        line = make_order_line()
+        supplier = line.purchase_order.supplier
+        self.urls = ["/api/parts/TST-1/suppliers/", f"/api/suppliers/{supplier.pk}/certifications/"]
+
+    def test_1_signed_out_gets_no_supplier_data(self):
+        for url in self.urls:
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 403, url)
+            self.assertNotIn("Test Supplier", response.content.decode())
+
+    def test_2_signed_out_cannot_tell_what_exists(self):
+        for url in ["/api/parts/NOPE/suppliers/", "/api/suppliers/99999/certifications/"]:
+            self.assertEqual(self.client.get(url).status_code, 403, url)
+
+    def test_3_signed_in_session_can_read(self):
+        sign_in(self.client)
+        for url in self.urls:
+            self.assertEqual(self.client.get(url).status_code, 200, url)
+
+    def test_4_password_in_the_request_is_refused(self):
+        User.objects.create_user("clerk", password="test-only-pass-123")
+        header = "Basic " + base64.b64encode(b"clerk:test-only-pass-123").decode()
+        for url in self.urls:
+            self.assertEqual(self.client.get(url, headers={"Authorization": header}).status_code, 403, url)
 
 
 class LoginTests(TestCase):
