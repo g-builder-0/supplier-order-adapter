@@ -57,6 +57,9 @@ class WebhookReceiverView(APIView):
     code, and the result (valid or not) is what gets logged and shown.
     """
 
+    # A signature proves who sent it, so no sign-in or password is read here (D-089).
+    authentication_classes = []
+
     def post(self, request, supplier_id):
         supplier = get_object_or_404(Supplier, pk=supplier_id)
         body = request.data

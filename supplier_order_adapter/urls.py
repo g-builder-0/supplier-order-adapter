@@ -19,10 +19,11 @@ from django.contrib.auth import views as auth_views
 from django.urls import include, path
 
 from supplier_graph.demo_views import DemoPageView
+from supplier_graph.sign_in import DeskSignInForm
 
 urlpatterns = [
     path('admin/', admin.site.urls),
-    path('login/', auth_views.LoginView.as_view(template_name='supplier_graph/login.html'), name='login'),
+    path('login/', auth_views.LoginView.as_view(template_name='supplier_graph/login.html', authentication_form=DeskSignInForm), name='login'),
     path('logout/', auth_views.LogoutView.as_view(), name='logout'),
     path('api/', include('supplier_graph.urls')),
     # Phase 6: the demo page itself lives outside /api/ -- it's an HTML

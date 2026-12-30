@@ -17,6 +17,8 @@ from io import StringIO
 from unittest import mock
 
 import requests
+from django.contrib.auth import authenticate
+from django.contrib.auth.backends import ModelBackend
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.db import IntegrityError, connection
@@ -32,6 +34,7 @@ from .models import (
     Part,
     PurchaseOrder,
     ReceivingEvent,
+    SignInAttempts,
     Supplier,
     SupplierPart,
     WebhookDeliveryLog,
@@ -1441,3 +1444,121 @@ class OwnCancelTests(SignedIn, APITestCase):
         self.assertEqual(self.history(), {mine: False, nobodys: False, theirs: True})
         self.sign_in_as("jordan", is_staff=True)
         self.assertEqual(self.history(), {mine: True, nobodys: True, theirs: True})
+
+
+# A quick hasher: these tests check many passwords, and none is about hashing.
+@override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
+class SignInLimitTests(TestCase):
+    """Cases 1-10 of docs/slices/sign_in_limit_spec.md."""
+
+    password = "test-only-pass-123"
+    start = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+    locked_message = "Too many wrong passwords for this user name."
+
+    def setUp(self):
+        User.objects.create_user("clerk", password=self.password)
+        clock = mock.patch("django.utils.timezone.now", return_value=self.start)
+        self.now = clock.start()
+        self.addCleanup(clock.stop)
+
+    def sign_in(self, password=None, username="clerk", url="/login/"):
+        """A fresh browser each time; returns the response."""
+        return Client().post(url, {"username": username, "password": password or self.password})
+
+    def wrong(self, times, **kwargs):
+        for _ in range(times):
+            response = self.sign_in("not-it", **kwargs)
+        return response
+
+    def assert_signed_in(self, response):
+        self.assertEqual(response.status_code, 302)
+
+    def assert_locked(self, response):
+        self.assertContains(response, self.locked_message)
+
+    def test_limit_1_four_wrong_then_right(self):
+        self.assertNotContains(self.wrong(4), self.locked_message)
+        self.assert_signed_in(self.sign_in())
+        self.wrong(4)
+        self.assert_signed_in(self.sign_in())
+
+    def test_limit_2_five_wrong_locks(self):
+        response = self.wrong(5)
+        self.assert_locked(response)
+        self.assertContains(response, "Wait 15 minutes")
+        self.assert_locked(self.sign_in())
+
+    def test_limit_3_ends_after_15_minutes(self):
+        self.wrong(5)
+        self.now.return_value = self.start + timedelta(minutes=10)
+        self.wrong(3)
+        self.now.return_value = self.start + timedelta(minutes=14, seconds=59)
+        self.assert_locked(self.sign_in())
+        self.now.return_value = self.start + timedelta(minutes=15)
+        self.assert_signed_in(self.sign_in())
+
+    def test_limit_3_after_the_lock_there_are_five_tries_again(self):
+        self.wrong(5)
+        self.now.return_value = self.start + timedelta(minutes=15)
+        self.assertNotContains(self.wrong(4), self.locked_message)
+        self.assert_signed_in(self.sign_in())
+
+    def test_limit_4_others_are_unaffected(self):
+        User.objects.create_user("sam", password=self.password)
+        signed_in = Client()
+        signed_in.post("/login/", {"username": "clerk", "password": self.password})
+        self.wrong(5)
+        self.assert_signed_in(self.sign_in(username="sam"))
+        self.assertEqual(signed_in.get("/demo/").status_code, 200)
+
+    def test_limit_5_a_name_with_no_account_looks_the_same(self):
+        self.assert_locked(self.wrong(5, username="nobody"))
+
+    def test_limit_6_capitals_give_no_extra_tries(self):
+        self.wrong(3, username="Clerk")
+        self.wrong(2, username="CLERK")
+        self.assert_locked(self.sign_in())
+
+    def test_limit_7_admin_shares_the_count(self):
+        User.objects.filter(username="clerk").update(is_staff=True)
+        self.wrong(3)
+        self.assert_locked(self.wrong(2, url="/admin/login/"))
+        self.assert_locked(self.sign_in(url="/admin/login/"))
+
+    def test_limit_8_counted_before_the_password_is_checked(self):
+        self.wrong(4)
+        real = ModelBackend.authenticate
+        meanwhile = []
+
+        def check(backend, request, username=None, password=None, **kwargs):
+            if not meanwhile:
+                # A sixth try arriving while the fifth is still being checked.
+                meanwhile.append(None)
+                meanwhile[0] = authenticate(username="clerk", password=self.password)
+            return real(backend, request, username=username, password=password, **kwargs)
+
+        with mock.patch.object(ModelBackend, "authenticate", check):
+            self.assertIsNotNone(authenticate(username="clerk", password=self.password))
+        self.assertEqual(meanwhile, [None])
+
+    def test_limit_9_an_administrator_can_unlock(self):
+        self.wrong(5)
+        admin = Client()
+        admin.force_login(User.objects.create_superuser("boss", password=self.password))
+        record = SignInAttempts.objects.get(username="clerk")
+        self.assertContains(admin.get("/admin/supplier_graph/signinattempts/"), "clerk")
+        admin.post(f"/admin/supplier_graph/signinattempts/{record.pk}/delete/", {"post": "yes"})
+        self.assert_signed_in(self.sign_in())
+
+    def test_limit_10_the_receiver_ignores_passwords(self):
+        supplier = Supplier.objects.create(name="Test Supplier")
+        header = "Basic " + base64.b64encode(b"clerk:not-it").decode()
+        for _ in range(6):
+            response = Client().post(
+                f"/api/demo/webhook-receiver/{supplier.pk}/",
+                {"event_type": "x"},
+                content_type="application/json",
+                headers={"Authorization": header},
+            )
+            self.assertEqual(response.status_code, 200)
+        self.assert_signed_in(self.sign_in())

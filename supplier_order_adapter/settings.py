@@ -146,6 +146,11 @@ MAILERS = {
 
 # Sign-in for the receiving desk. Warehouse computers are shared, so a sign-in
 # lasts one long shift, not Django's two weeks (D-058).
+# Every password check is limited: 5 wrong in a row locks the user name (D-084).
+AUTHENTICATION_BACKENDS = ['supplier_graph.sign_in.LimitedBackend']
+# The API reads the sign-in session only; it never takes a password (D-089).
+REST_FRAMEWORK = {'DEFAULT_AUTHENTICATION_CLASSES': ['rest_framework.authentication.SessionAuthentication']}
+
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'demo-page'
 LOGOUT_REDIRECT_URL = 'login'

@@ -49,7 +49,7 @@ python manage.py seed_demo_data
 
 ### Make an account
 
-Recording deliveries needs a sign-in. Create your own account (there is no seeded one); further accounts can be added at `/admin/`.
+Recording deliveries needs a sign-in. Create your own account (there is no seeded one); further accounts can be added at `/admin/`. After 5 wrong passwords in a row a user name is locked for 15 minutes; an administrator can unlock it early by deleting its record under "Sign-in attempts records" in `/admin/`.
 
 ```bash
 python manage.py createsuperuser
@@ -109,4 +109,5 @@ Each phase was built, then traced end-to-end with [Hunter](https://github.com/io
 - One supplier's secret cannot be changed on its own (changing `WEBHOOK_SECRET` changes all of them), and there is no page or command to hand a supplier their secret.
 - `seed_demo_data` prints a `→` character and fails if the console encoding cannot show it (for example output piped on Windows). It works in a normal PowerShell window.
 - There is no webhook subscriber registration.
-- Any account can record deliveries (no roles), and there is no password reset or limit on sign-in attempts. There are no API keys, so only a signed-in browser session can read supplier information. Deliveries from before logins have no name, and the trace scripts in `tracing/` predate them.
+- The sign-in limit is per user name, so someone can lock a colleague out on purpose, and guessing one password across many names is not limited. If every administrator is locked out, wait 15 minutes. Records for mistyped names stay until deleted.
+- Any account can record deliveries (no roles), and there is no password reset. There are no API keys, so only a signed-in browser session can read supplier information. Deliveries from before logins have no name, and the trace scripts in `tracing/` predate them.

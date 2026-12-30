@@ -5,9 +5,14 @@ from .models import (
     Part,
     PurchaseOrder,
     ReceivingEvent,
+    SignInAttempts,
     Supplier,
     SupplierPart,
 )
+from .sign_in import AdminSignInForm
+
+# /admin/ words a locked user name the same way the desk does (D-087).
+admin.site.login_form = AdminSignInForm
 
 
 @admin.register(Supplier)
@@ -60,4 +65,18 @@ class ReceivingEventAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         # Deleting here would leave the line's figures wrong; the desk cancels instead (D-075).
+        return False
+
+
+@admin.register(SignInAttempts)
+class SignInAttemptsAdmin(admin.ModelAdmin):
+    """Deleting a record unlocks that user name (D-088)."""
+
+    list_display = ("username", "failures", "locked_until")
+    search_fields = ("username",)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
         return False

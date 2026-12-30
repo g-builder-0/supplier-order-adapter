@@ -162,6 +162,23 @@ class WebhookDeliveryLog(models.Model):
         return f"{self.event_type} ({'valid' if self.signature_valid else 'INVALID'} sig) @ {self.received_at:%H:%M:%S}"
 
 
+class SignInAttempts(models.Model):
+    """
+    Wrong passwords in a row for one user name, and until when it is locked
+    (D-084). Kept for names with no account too, so they look no different.
+    """
+
+    username = models.CharField(max_length=150, unique=True)
+    failures = models.PositiveIntegerField(default=0)
+    locked_until = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "sign-in attempts record"
+
+    def __str__(self):
+        return self.username
+
+
 class ReceivingEvent(models.Model):
     """
     Append-only audit record of a receipt against an order line. Never
