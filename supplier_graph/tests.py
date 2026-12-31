@@ -194,7 +194,7 @@ class DispatchEventTests(TestCase):
         post.assert_not_called()
 
     def test_9_sends_signature_and_event_headers(self):
-        with mock.patch("supplier_graph.webhooks.requests.post") as post:
+        with mock.patch("supplier_graph.webhooks.requests.post", return_value=mock.Mock(status_code=200)) as post:
             dispatch_event("order_line.received", {"a": 1}, url=self.url, secret=SECRET)
         args, kwargs = post.call_args
         body = {"event_type": "order_line.received", "data": {"a": 1}}
@@ -263,7 +263,8 @@ class SupplierWebhookTests(SignedIn, TransactionTestCase):
     """Spec: docs/slices/supplier_webhooks_spec.md."""
 
     def receive(self, line):
-        with mock.patch("supplier_graph.webhooks.requests.post") as post:
+        answered = mock.Mock(status_code=200)
+        with mock.patch("supplier_graph.webhooks.requests.post", return_value=answered) as post:
             response = self.client.post(
                 "/api/receiving-events/",
                 {"order_line": line.pk, "quantity": 4, "condition": "good"},
@@ -1634,3 +1635,70 @@ class SupplierWarningTests(SignedIn, TestCase):
     def test_warning_5_needs_a_login(self):
         self.client.logout()
         self.assertEqual(self.client.get("/api/demo/delivery-warning/").status_code, 403)
+
+
+@override_settings(WEBHOOK_SECRET=SECRET)
+class AuditSendTests(SignedIn, TestCase):
+    """Spec: docs/slices/audit_fixes_spec.md, cases 1 to 3."""
+
+    make_record = AutoRetryTests.make_record
+    answer = AutoRetryTests.answer
+    send = AutoRetryTests.send
+
+    def test_audit_1_huge_retry_after_waits_a_day(self):
+        for header in ("1000000000", "99999999999999999999"):
+            with self.subTest(header=header):
+                record = self.make_record()
+                self.send(record, **self.answer(503, **{"Retry-After": header}))
+                self.assertEqual(
+                    (record.status, record.attempts, record.next_attempt_at),
+                    ("failed", 1, NOW + timedelta(seconds=86400)),
+                )
+
+    def test_audit_2_unreadable_retry_after_is_ignored(self):
+        for header in ("\u00b2", "9" * 5000, "-5", "Wed, 21 Oct 2026 07:28:00 GMT"):
+            with self.subTest(header=header[:10]):
+                record = self.make_record()
+                self.send(record, **self.answer(503, **{"Retry-After": header}))
+                self.assertEqual(
+                    (record.status, record.next_attempt_at), ("failed", NOW + timedelta(seconds=30))
+                )
+
+    def test_audit_3_redirect_is_not_followed_or_delivered(self):
+        for code in (301, 302, 303, 307, 308):
+            with self.subTest(code=code):
+                record = self.make_record()
+                result, post = self.send(record, **self.answer(code))
+                self.assertIs(post.call_args.kwargs["allow_redirects"], False)
+                self.assertEqual(
+                    result,
+                    f"The supplier's system redirected to another address (error {code}). "
+                    "Check its webhook URL.",
+                )
+                self.assertEqual(
+                    (record.status, record.next_attempt_at), ("failed", NOW + timedelta(seconds=30))
+                )
+
+
+class AuditQuantityTests(SignedIn, APITestCase):
+    """Spec: docs/slices/audit_fixes_spec.md, cases 4 and 5."""
+
+    def receive(self, line, quantity):
+        with mock.patch("supplier_graph.views.dispatch_event", return_value=""):
+            return self.client.post(
+                "/api/receiving-events/", {"order_line": line.pk, "quantity": quantity}, format="json"
+            )
+
+    def test_audit_4_largest_quantity_is_recorded(self):
+        line = make_order_line(10)
+        self.assertEqual(self.receive(line, 1_000_000).status_code, 201)
+        line.refresh_from_db()
+        self.assertEqual(line.quantity_received, 1_000_000)
+
+    def test_audit_5_more_is_refused(self):
+        line = make_order_line(10)
+        response = self.receive(line, 1_000_001)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["quantity"], ["Enter 1,000,000 units or fewer for one delivery."])
+        line.refresh_from_db()
+        self.assertEqual((line.quantity_received, ReceivingEvent.objects.count()), (0, 0))

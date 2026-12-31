@@ -101,6 +101,8 @@ def dispatch_event(event_type: str, data: dict, *, url: str, secret: str) -> str
                 "X-Webhook-Event": event_type,
             },
             timeout=5,
+            # A redirect would drop the event: the new address gets a bare GET (D-099).
+            allow_redirects=False,
         )
         logger.info(
             "webhook %s -> %s (%s)",
@@ -109,13 +111,19 @@ def dispatch_event(event_type: str, data: dict, *, url: str, secret: str) -> str
     except requests.exceptions.RequestException as exc:
         logger.warning("webhook %s delivery to %s failed: %s", event_type, url, exc)
         return SendError("Could not reach the supplier's system.")
-    if not response.ok:
+    code = response.status_code
+    if 200 <= code < 300:
+        return ""
+    if 300 <= code < 400:
         return SendError(
-            f"The supplier's system answered with error {response.status_code}.",
-            status_code=response.status_code,
-            retry_after=response.headers.get("Retry-After"),
+            f"The supplier's system redirected to another address (error {code}). Check its webhook URL.",
+            status_code=code,
         )
-    return ""
+    return SendError(
+        f"The supplier's system answered with error {code}.",
+        status_code=code,
+        retry_after=response.headers.get("Retry-After"),
+    )
 
 
 def claim(record, *, manual=False, due_only=False) -> bool:
@@ -140,10 +148,24 @@ def claim(record, *, manual=False, due_only=False) -> bool:
 
 def _retry_wait(attempts, retry_after) -> timedelta:
     wait = BACKOFF[min(attempts, len(BACKOFF)) - 1]
-    # Only the seconds form of Retry-After is read; a date is ignored.
-    if isinstance(retry_after, str) and retry_after.isdigit():
-        wait = max(wait, timedelta(seconds=int(retry_after)))
+    asked = _seconds(retry_after)
+    if asked is not None:
+        # Never longer than the webhook is kept trying anyway (D-098).
+        wait = max(wait, timedelta(seconds=min(asked, int(GIVE_UP_AFTER.total_seconds()))))
     return wait
+
+
+def _seconds(retry_after):
+    """
+    The seconds form of Retry-After, or None. The supplier writes this header,
+    so anything else (a date, odd characters, too many digits) is ignored.
+    """
+    if not (isinstance(retry_after, str) and retry_after.isascii() and retry_after.isdigit()):
+        return None
+    try:
+        return int(retry_after)
+    except ValueError:
+        return None
 
 
 def record_result(record, error: str) -> None:

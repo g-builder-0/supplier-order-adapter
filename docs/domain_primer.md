@@ -19,6 +19,7 @@ The words this project uses, and the rules behind them. All suppliers, parts, pr
 ## Receiving
 
 - A delivery is **good**, **damaged** or **mismatched** (the wrong item).
+- One delivery records at most 1,000,000 units.
 - Only good units count as received. A damaged or mismatched delivery adds nothing and flags the line.
 - **Over-delivery** is more good units than were ordered. It is accepted, after a warning on the desk.
 

@@ -2,6 +2,10 @@ from rest_framework import serializers
 
 from .models import OrderLine, ReceivingEvent, SupplierPart, WebhookDeliveryLog
 
+# The most one delivery can record (D-100). Without a limit, a huge figure
+# overflows the line's total into an inexact number.
+MAX_QUANTITY_PER_DELIVERY = 1_000_000
+
 
 class ReceivingEventCreateSerializer(serializers.ModelSerializer):
     """
@@ -22,6 +26,10 @@ class ReceivingEventCreateSerializer(serializers.ModelSerializer):
     def validate_quantity(self, value):
         if value <= 0:
             raise serializers.ValidationError("quantity must be greater than zero.")
+        if value > MAX_QUANTITY_PER_DELIVERY:
+            raise serializers.ValidationError(
+                f"Enter {MAX_QUANTITY_PER_DELIVERY:,} units or fewer for one delivery."
+            )
         return value
 
 
