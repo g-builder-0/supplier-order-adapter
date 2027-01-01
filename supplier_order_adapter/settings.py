@@ -37,8 +37,8 @@ DEBUG = os.environ.get('DJANGO_DEBUG', 'True') == 'True'
 ALLOWED_HOSTS = [h for h in os.environ.get('DJANGO_ALLOWED_HOSTS', '').split(',') if h]
 
 
-# Phase 3 — webhook dispatcher (supplier_graph.webhooks). A single
-# hardcoded subscriber URL for now; subscriber registration is deferred.
+# Webhook signing (supplier_graph.webhooks): each supplier's secret is derived
+# from this key, and each supplier's URL is stored on the supplier (D-031, D-032).
 # Loaded from .env (gitignored) via python-dotenv; see .env.example.
 WEBHOOK_SECRET = os.environ.get('WEBHOOK_SECRET', 'dev-webhook-secret-change-me')
 

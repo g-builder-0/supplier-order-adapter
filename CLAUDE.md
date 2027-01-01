@@ -11,7 +11,7 @@ Run from the project root in PowerShell, with the project's `.venv` active (`.ve
 - Run: `python manage.py runserver`, then open http://127.0.0.1:8000/demo/
 - Tests: `python manage.py test` and `node --test "frontend_tests/*.test.js"` (needs Node.js 20 or newer; no packages)
 - Lint: `ruff check .` (config in `ruff.toml`)
-- CI: GitHub Actions (`.github/workflows/ci.yml`) runs the three definition-of-done commands on every push to `main` and every pull request; read it with `gh run list`.
+- CI: GitHub Actions (`.github/workflows/ci.yml`) runs the definition-of-done commands on every push to `main` and every pull request; read it with `gh run list`.
 - Generate files: none. If a generated file is added, list its regenerate command here.
 - Definition of done for any step: `python manage.py test`, `node --test "frontend_tests/*.test.js"`, `ruff check .` and `python manage.py makemigrations --check --dry-run` all pass.
 
@@ -136,5 +136,4 @@ Commands are at the top of this file.
 - The baseline tests describe the inherited behaviour. The receiving status rule was confirmed by Graham (D-024).
 - `requirements.txt` pins exact versions and serves as the lock file; `pip` has no separate lock format here.
 - `seed_demo_data` prints a `→` character and fails if the console encoding cannot show it (for example output piped on Windows). It works in a normal PowerShell window.
-- `docs/` has only the decision log and the test-baseline spec and plan so far; create the rest of section 10 as first needed.
-- No authentication is enforced (`AllowAny`); this is a prototype.
+- The desk, recording deliveries and the supplier read APIs need a sign-in; only the stand-in webhook receiver is open (D-063, D-089). This is a prototype; the README lists its known limitations.

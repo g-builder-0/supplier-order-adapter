@@ -96,7 +96,7 @@ python manage.py makemigrations --check --dry-run
 
 ## How this was built
 
-Each phase was built, then traced end-to-end with [Hunter](https://github.com/ionelmc/python-hunter) (a Python execution tracer) to verify what the code was actually doing — in particular, confirming `select_related` queries produce one SQL JOIN rather than an N+1 pattern. The trace scripts live in `tracing/`. The resulting trace write-ups (one per phase, with a per-file purpose/input/output companion doc) are linked from the project's trace index.
+Each phase was built, then traced end-to-end with [Hunter](https://github.com/ionelmc/python-hunter) (a Python execution tracer) to verify what the code was actually doing — in particular, confirming `select_related` queries produce one SQL JOIN rather than an N+1 pattern. The trace scripts live in `tracing/`.
 
 ## Notes for a judge or reviewer
 
@@ -118,3 +118,7 @@ Each phase was built, then traced end-to-end with [Hunter](https://github.com/io
 - There is no webhook subscriber registration.
 - The sign-in limit is per user name, so someone can lock a colleague out on purpose, and guessing one password across many names is not limited. If every administrator is locked out, wait 15 minutes. Records for mistyped names stay until deleted.
 - Any account can record deliveries (no roles), and there is no password reset. There are no API keys, so only a signed-in browser session can read supplier information. Deliveries from before logins have no name, and the trace scripts in `tracing/` predate them.
+- A badly formed `?exclude_supplier=` value, or a malformed request to the stand-in webhook receiver, gets a server error instead of a plain refusal.
+- Deliveries can still be recorded on a cancelled purchase order, and `/admin/` does not check that an order line's supplier matches its order's.
+- Without a `.env` file the app starts with debug on and publicly known secrets, so it must not be deployed that way.
+- The stand-in webhook receiver stores any number of unsigned requests, and signatures carry no timestamp, so a captured webhook could be sent again.
